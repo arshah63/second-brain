@@ -198,15 +198,23 @@ def empty_trash_cmd(yes):
 @cli.command()
 @click.argument("query")
 @click.option("--limit", default=10, help="Max results.")
-def search(query, limit):
-    """Full-text search over titles, tags, and note bodies."""
+@click.option("--keyword", is_flag=True, help="Exact words only (skip matching by meaning).")
+def search(query, limit, keyword):
+    """Search notes and PDFs by words and by meaning."""
+    from brain import search as search_mod
     indexer.sync_all()
-    results = db.search_fts(query, limit=limit)
+    if keyword:
+        results = [{"title": r["title"], "path": r["path"], "page": None, "match": "keyword"}
+                   for r in db.search_fts(query, limit=limit)]
+    else:
+        results = search_mod.hybrid_search(query, limit=limit)
     if not results:
         click.echo(f"No notes match '{query}'.")
         return
     for r in results:
-        click.echo(f"• {r['title']}  ({r['path']})")
+        where = f", p. {r['page']}" if r.get("page") else ""
+        how = "  (by meaning)" if r.get("match") == "meaning" else ""
+        click.echo(f"• {r['title']}{where}{how}  ({r['path']})")
 
 
 @cli.command(name="links")
@@ -325,6 +333,87 @@ def serve(port, no_browser):
     click.echo(f"Starting Second Brain web UI at http://127.0.0.1:{port}")
     click.echo("Press Ctrl+C to stop.")
     run(port=port, open_browser=not no_browser)
+
+
+@cli.command(name="import")
+@click.argument("files", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--folder", "-f", default=None, help="Folder to file the imports in.")
+@click.option("--tags", default="", help="Comma-separated tags (PDFs).")
+def import_cmd(files, folder, tags):
+    """Import PDFs, Markdown or text files as notes."""
+    from brain import pdfs
+    tag_list = [t.strip() for t in tags.split(",") if t.strip()]
+    for f in files:
+        try:
+            if f.suffix.lower() == ".pdf":
+                note, is_new = pdfs.import_pdf(f, f.name, folder=folder, tags=tag_list)
+                if not is_new:
+                    click.echo(f"• {f.name}: already imported ({note})")
+                    continue
+            elif f.suffix.lower() in (".md", ".markdown", ".txt"):
+                note = pdfs.import_text_file(f, f.name, folder=folder)
+            else:
+                click.echo(f"✗ {f.name}: only PDF, Markdown and text files can be imported")
+                continue
+        except ValueError as e:
+            click.echo(f"✗ {e}")
+            continue
+        click.echo(f"✓ {f.name} → {note}")
+        indexer.index_note_file(note)
+        meta = db.get_file_meta(str(note)) or {}
+        click.echo(f"  indexed {db.chunk_count(str(note))} passages" + (f" ({meta.get('title')})" if meta else ""))
+
+
+@cli.command()
+@click.argument("question", nargs=-1, required=True)
+def ask(question):
+    """Ask a question; the answer is written from your notes, with sources."""
+    from brain import ask as ask_mod
+    indexer.sync_all()
+    q = " ".join(question)
+    result = ask_mod.ask(q)
+    if result["answer"]:
+        click.echo(result["answer"] + "\n")
+    elif result["error"]:
+        click.echo(f"(The model couldn't answer: {result['error']})\n")
+    elif result["sources"]:
+        click.echo("(No AI model is set up — showing the most relevant passages. See Settings in the web app.)\n")
+    else:
+        click.echo("Nothing in your notes matches that question.")
+    for s in result["sources"]:
+        snippet = " ".join(s["text"].split())[:160]
+        click.echo(f"[{s['n']}] {s['label']}\n    {snippet}…")
+
+
+@cli.command()
+def study():
+    """Show how many flashcards are due (review them in the web app)."""
+    from brain import study as study_mod
+    due = study_mod.count_due()
+    total = len(study_mod.all_cards())
+    click.echo(f"{due} of {total} flashcards due today." + (" Open http://127.0.0.1:5050/study/review to review." if due else ""))
+
+
+@cli.command(name="install-app")
+@click.option("--port", default=5050, help="Port the background server uses.")
+def install_app(port):
+    """macOS: add 'Second Brain' to Applications and start the server at login."""
+    from brain import launcher
+    try:
+        paths = launcher.install(port=port)
+    except RuntimeError as e:
+        raise click.ClickException(str(e))
+    click.echo(f"✓ App: {paths['app']}")
+    click.echo(f"✓ Background server starts at login ({paths['agent']})")
+    click.echo("Open “Second Brain” from Applications or Spotlight, and drag it to your Dock to keep it there.")
+
+
+@cli.command(name="uninstall-app")
+def uninstall_app():
+    """Remove the app and the login service (your notes are untouched)."""
+    from brain import launcher
+    removed = launcher.uninstall()
+    click.echo("Removed:\n  " + "\n  ".join(removed) if removed else "Nothing to remove.")
 
 
 if __name__ == "__main__":

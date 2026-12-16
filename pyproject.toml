@@ -1,6 +1,6 @@
 [project]
 name = "second-brain"
-version = "0.5.0"
+version = "0.6.0"
 description = "A self-connecting personal knowledge base"
 requires-python = ">=3.10"
 dependencies = [
@@ -12,7 +12,12 @@ dependencies = [
     "markdown>=3.7",
     "bleach[css]>=6.0",
     "matplotlib>=3.9",
+    "pymupdf>=1.24",
+    "numpy>=1.26",
 ]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
 
 [project.scripts]
 brain = "brain.cli:cli"
@@ -25,4 +30,4 @@ build-backend = "setuptools.build_meta"
 packages = ["brain"]
 
 [tool.setuptools.package-data]
-brain = ["templates/*.html", "static/*", "static/css/*", "static/webfonts/*"]
+brain = ["templates/*.html", "static/*", "static/css/*", "static/webfonts/*", "static/pdfjs/*"]

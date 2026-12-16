@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ "Edit" if note else "New" }} note{% endblock %}
 {% block content %}
+{% if note and note.kind == 'pdf' %}<div class="flash">You're editing your notes for this PDF. <a href="/note/{{ note.id }}">Back to the PDF</a></div>{% endif %}
 <form method="post" id="note-form">
   <label>Title</label>
   <input type="text" name="title" value="{{ note.title if note else prefill_title or '' }}" placeholder="Note title" required autofocus>
@@ -10,7 +11,7 @@
       <label>Folder</label>
       <select name="folder">
         <option value="">No folder</option>
-        {% for folder in folders %}<option value="{{ folder }}" {% if note and note.folder == folder %}selected{% endif %}>📁 {{ folder }}</option>{% endfor %}
+        {% for folder in folders %}<option value="{{ folder }}" {% if (note and note.folder == folder) or (not note and prefill_folder == folder) %}selected{% endif %}>📁 {{ folder }}</option>{% endfor %}
       </select>
     </div>
     <div>
@@ -35,7 +36,7 @@
       <div class="tool-sep"></div>
       <button type="button" class="tool-btn" data-cmd="subscript" title="Subscript">X₂</button>
       <button type="button" class="tool-btn" data-cmd="superscript" title="Superscript">X²</button>
-      <button type="button" class="tool-btn" id="equation-btn" title="Insert equation">∑</button>
+      <button type="button" class="tool-btn" id="equation-btn" title="Insert equation (click an equation to edit it)">∑</button>
       <div class="tool-sep"></div>
       <div class="table-control">
         <button type="button" class="tool-btn" id="table-insert" title="Insert table">▦</button>
@@ -95,15 +96,49 @@ Use Tab / Shift+Tab to nest bullets like Google Docs. Use ☐ for checklists.">{
     <a class="btn btn-secondary" href="{{ '/note/' + note.id if note else '/' }}">Cancel</a>
     {# The button belongs to #delete-form via the form= attribute: HTML forbids nesting forms, so a <form> here would be dropped and Delete would submit the save form instead. #}
     {% if note %}<button type="submit" form="delete-form" class="btn btn-danger">Delete</button>{% endif %}
-    {% if note %}<span class="save-status">Connections: {{ index_status|default('ready') }}</span>{% endif %}
+    {% if note %}
+      <a class="btn btn-secondary" href="/note/{{ note.id }}/history" title="Earlier versions of this note"><i class="fa fa-clock-rotate-left"></i> History</a>
+      <a class="btn btn-secondary" href="/study/note/{{ note.id }}" title="Make flashcards from this note"><i class="fa fa-graduation-cap"></i> Flashcards{% if card_count %} ({{ card_count }}){% endif %}</a>
+      <span class="save-indicator" id="save-indicator" aria-live="polite">Changes save automatically</span>
+      <span class="save-status">· Connections: {{ index_status|default('ready') }}</span>
+    {% else %}
+      <span class="save-indicator" id="save-indicator" aria-live="polite"></span>
+    {% endif %}
   </div>
 </form>
+<div class="overlay" id="math-modal" role="dialog" aria-label="Equation editor">
+  <div class="modal">
+    <h3 id="math-modal-title">Insert equation</h3>
+    <label for="math-input">LaTeX — for example <code>\frac{dU}{dt} = Q - W</code></label>
+    <textarea id="math-input" spellcheck="false" placeholder="\mu_i = \frac{1}{4\pi\epsilon_0\epsilon} \left[ \frac{q^2}{2a} \right]"></textarea>
+    <div class="math-preview" id="math-preview"><span class="muted">Preview appears as you type</span></div>
+    <div class="modal-actions">
+      <label style="display:flex;gap:.4rem;align-items:center;margin:0;color:var(--text);"><input type="checkbox" id="math-display"> On its own line</label>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-danger" id="math-delete" hidden>Delete</button>
+      <button type="button" class="btn btn-secondary" id="math-cancel">Cancel</button>
+      <button type="button" class="btn" id="math-save">Insert</button>
+    </div>
+    <div class="muted" style="font-size:.75rem;margin-top:.5rem;">⌘/Ctrl+Enter to insert · Esc to cancel</div>
+  </div>
+</div>
+
 {% if note %}<form id="delete-form" method="post" action="/note/{{ note.id }}/delete" onsubmit="return confirm('Move this note to the trash? You can restore it later.')"></form>{% endif %}
 
 {% if related %}
 <div class="related-box">
   <h4>Related notes</h4>
-  {% for r in related %}<div class="related-item"><a href="/note/{{ r.id }}">{{ r.title }}</a> <span class="similarity">— {{ "%.0f"|format(r.similarity * 100) }}% related</span></div>{% endfor %}
+  {% for r in related %}<div class="related-item"><a href="/note/{{ r.id }}">{{ r.title }}</a> <span class="similarity">— {{ "%.0f"|format(r.similarity * 100) }}% related</span>
+    <button type="button" class="explain-toggle" data-b="{{ r.id }}" aria-expanded="false">Why?</button>
+    <div class="explain" data-for="{{ r.id }}"></div></div>{% endfor %}
+</div>
+{% endif %}
+
+{% if pdf_pages %}
+<div class="related-box">
+  <h4>Related pages in your PDFs</h4>
+  {% for p in pdf_pages %}<div class="related-item"><a href="{{ p.url }}"><i class="fa fa-file-pdf"></i> {{ p.title }} — p. {{ p.page }}</a> <span class="similarity">— {{ "%.0f"|format(p.similarity * 100) }}% related</span>
+    <div class="search-snippet">{{ p.excerpt }}</div></div>{% endfor %}
 </div>
 {% endif %}
 
@@ -385,60 +420,117 @@ document.getElementById('text-color').addEventListener('input', e => setTextColo
 document.addEventListener('mousedown', e => { if (!e.target.closest('.color-control')) colorPalette.classList.remove('open'); });
 document.getElementById('clear-format').addEventListener('mousedown', e => { e.preventDefault(); exec('removeFormat'); focusEditor(); });
 
-document.getElementById('equation-btn').addEventListener('mousedown', e => {
-  e.preventDefault();
-  restoreSelection();
-  let latex = prompt('Enter LaTeX equation (example: \\frac{dU}{dt}=Q-W):');
-  if (latex === null || !latex.trim()) return;
-  latex = latex.trim();
-  // Accept both raw LaTeX (u = ql) and delimiter-wrapped input ($u = ql$ / $$u = ql$$).
-  // Store only the LaTeX expression because the renderer supplies the delimiters.
-  let delim = '$';
-  if (latex.startsWith('$$') && latex.endsWith('$$') && latex.length >= 4) {
-    delim = '$$';
-    latex = latex.slice(2, -2).trim();
-  } else if (latex.startsWith('\\[') && latex.endsWith('\\]')) {
-    delim = '$$';
-    latex = latex.slice(2, -2).trim();
-  } else if (latex.startsWith('$') && latex.endsWith('$') && latex.length >= 2) {
-    latex = latex.slice(1, -1).trim();
-  }
-  // A multi-line equation is a display equation even when the user did not
-  // explicitly provide display delimiters. This keeps long engineering
-  // equations readable instead of rendering them as an inline text-sized run.
-  if (latex.includes('\n')) delim = '$$';
-  if (!latex) return;
-  const safe = latex.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-  const block = delim === '$$';
-  // Insert a placeholder immediately (so the UI responds instantly), then
-  // swap in the real rendered image once the server responds. Equations
-  // render locally via matplotlib — no CDN/JS math library involved.
-  const placeholderId = `math-pending-${Date.now()}`;
-  const placeholderHtml = `<span contenteditable="false" id="${placeholderId}" class="math-source ${block ? 'math-block' : 'math-inline'}" data-math-delim="${delim}" data-math="${safe}" title="LaTeX: ${safe}">Rendering…</span>&nbsp;`;
-  document.execCommand('insertHTML', false, placeholderHtml);
-  rememberSelection(); updateToolbarState(); markDirty(); focusEditor();
+// ---------- Equations: insert and click-to-edit with live preview ----------
+const mathModal = document.getElementById('math-modal');
+const mathInput = document.getElementById('math-input');
+const mathPreview = document.getElementById('math-preview');
+const mathDisplay = document.getElementById('math-display');
+const mathSave = document.getElementById('math-save');
+const mathDelete = document.getElementById('math-delete');
+let mathTarget = null, mathTimer = null, mathSeq = 0;
 
-  fetch('/api/render-math', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tex: latex, block }),
-  })
-    .then(r => r.json())
-    .then(data => {
-      const span = document.getElementById(placeholderId);
-      if (span && data.html) {
-        span.innerHTML = data.html;
-        span.removeAttribute('id');
-        markDirty();
-      }
-    })
-    .catch(() => {
-      // If rendering fails (e.g. server briefly unavailable), leave the raw
-      // LaTeX visible rather than losing what was typed.
-      const span = document.getElementById(placeholderId);
-      if (span) { span.textContent = safe; span.removeAttribute('id'); }
-    });
+function escAttr(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function normalizeTex(raw) {
+  // Accept raw LaTeX or delimiter-wrapped input ($…$, $$…$$, \[…\]).
+  let tex = raw.trim(), block = null;
+  if (tex.startsWith('$$') && tex.endsWith('$$') && tex.length >= 4) { tex = tex.slice(2, -2).trim(); block = true; }
+  else if (tex.startsWith('\\[') && tex.endsWith('\\]')) { tex = tex.slice(2, -2).trim(); block = true; }
+  else if (tex.startsWith('$') && tex.endsWith('$') && tex.length >= 2) { tex = tex.slice(1, -1).trim(); block = false; }
+  return { tex, block };
+}
+async function renderMath(tex, block) {
+  const r = await fetch('/api/render-math', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ tex, block }) });
+  return r.json();
+}
+function previewMath() {
+  clearTimeout(mathTimer);
+  mathTimer = setTimeout(async () => {
+    const { tex } = normalizeTex(mathInput.value);
+    const my = ++mathSeq;
+    if (!tex) { mathPreview.innerHTML = '<span class="muted">Preview appears as you type</span>'; return; }
+    try {
+      const data = await renderMath(tex, mathDisplay.checked);
+      if (my !== mathSeq) return;
+      mathPreview.innerHTML = data.ok ? data.html : '<span class="err">Can\'t render this yet — check the LaTeX (unsupported commands show as code).</span>';
+    } catch (_) { if (my === mathSeq) mathPreview.innerHTML = '<span class="err">Preview unavailable</span>'; }
+  }, 250);
+}
+function openMathModal(span) {
+  rememberSelection();
+  mathTarget = span || null;
+  document.getElementById('math-modal-title').textContent = span ? 'Edit equation' : 'Insert equation';
+  mathSave.textContent = span ? 'Update' : 'Insert';
+  mathDelete.hidden = !span;
+  mathInput.value = span ? (span.dataset.math || '') : '';
+  mathDisplay.checked = span ? span.dataset.mathDelim === '$$' : false;
+  mathModal.classList.add('open');
+  previewMath();
+  setTimeout(() => mathInput.focus(), 0);
+}
+function closeMathModal() {
+  const was = mathTarget;
+  mathModal.classList.remove('open'); mathTarget = null; focusEditor();
+  if (was && was.isConnected) caretAfter(was); else restoreSelection();
+}
+async function commitMath() {
+  let { tex, block } = normalizeTex(mathInput.value);
+  if (!tex) { closeMathModal(); return; }
+  if (block === null) block = mathDisplay.checked;
+  if (tex.includes('\n')) block = true;   // multi-line equations get their own line
+  const delim = block ? '$$' : '$';
+  const span = mathTarget || document.createElement('span');
+  span.contentEditable = 'false';
+  span.className = `math-source ${block ? 'math-display' : 'math-inline'}`;
+  span.dataset.mathDelim = delim;
+  span.dataset.math = tex;
+  span.title = 'LaTeX: ' + tex + ' (click to edit)';
+  span.textContent = 'Rendering…';
+  if (!mathTarget) {
+    restoreSelection();
+    const id = 'math-new-' + Date.now();
+    span.id = id;
+    document.execCommand('insertHTML', false, span.outerHTML + '&nbsp;');
+  }
+  const target = mathTarget || document.querySelector('[id^="math-new-"]');
+  mathModal.classList.remove('open'); mathTarget = null;
+  try {
+    const data = await renderMath(tex, block);
+    if (target) { target.innerHTML = data.html; target.removeAttribute('id'); }
+  } catch (_) { if (target) { target.textContent = tex; target.removeAttribute('id'); } }
+  focusEditor();
+  if (target && target.isConnected) caretAfter(target);
+  markDirty();
+}
+// Put the caret just after an equation so typing continues where you were.
+function caretAfter(node) {
+  let next = node.nextSibling;
+  if (!next || next.nodeType !== Node.TEXT_NODE) {
+    next = document.createTextNode('\u00a0');
+    node.parentNode.insertBefore(next, node.nextSibling);
+  }
+  const range = document.createRange();
+  range.setStart(next, Math.min(1, next.length));
+  range.collapse(true);
+  const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+  rememberSelection();
+}
+document.getElementById('equation-btn').addEventListener('mousedown', e => { e.preventDefault(); openMathModal(null); });
+mathInput.addEventListener('input', previewMath);
+mathDisplay.addEventListener('change', previewMath);
+mathSave.addEventListener('click', commitMath);
+document.getElementById('math-cancel').addEventListener('click', closeMathModal);
+mathDelete.addEventListener('click', () => { if (mathTarget) mathTarget.remove(); mathModal.classList.remove('open'); mathTarget = null; markDirty(); focusEditor(); });
+mathModal.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMathModal(); }
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); commitMath(); }
 });
+mathModal.addEventListener('mousedown', e => { if (e.target === mathModal) closeMathModal(); });
+editor.addEventListener('click', e => {
+  const span = e.target.closest && e.target.closest('.math-source');
+  if (span && editor.contains(span)) { e.preventDefault(); openMathModal(span); }
+});
+// Equations are objects, not text: keep the caret out of them.
+editor.querySelectorAll('.math-source').forEach(el => { el.contentEditable = 'false'; el.title = 'LaTeX: ' + (el.dataset.math || '') + ' (click to edit)'; });
 
 // ---------- Tables ----------
 function cellAt(node) {
@@ -688,10 +780,89 @@ function cleanEditorHTML() {
   return clone.innerHTML.trim();
 }
 
+let submitting = false;
 form.addEventListener('submit', () => {
+  submitting = true;
   convertTypedMath(editor);
   contentField.value = cleanEditorHTML();
+  try { localStorage.removeItem(DRAFT_KEY); } catch (_) {}
 });
+
+// ---------- Autosave ----------
+// Existing notes save to disk a moment after you stop typing (with a version
+// kept in History every 10 minutes). New, never-saved notes keep a draft in
+// this browser until you press Save.
+const NOTE_ID = {{ (note.id if note else '')|tojson }};
+const DRAFT_KEY = 'secondbrain-draft-new';
+const indicator = document.getElementById('save-indicator');
+const titleInput = form.querySelector('input[name=title]');
+const tagsInput = form.querySelector('input[name=tags]');
+let autosaveTimer = null, dirty = false, saving = false;
+
+function setIndicator(text, err) { if (indicator) { indicator.textContent = text; indicator.classList.toggle('err', !!err); } }
+function scheduleAutosave() {
+  dirty = true;
+  setIndicator(NOTE_ID ? 'Unsaved changes…' : 'Draft kept in this browser');
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(autosave, NOTE_ID ? 1500 : 800);
+}
+async function autosave(keepalive = false) {
+  if (!dirty || submitting) return;
+  const payload = { title: titleInput.value.trim(), tags: tagsInput.value, content: cleanEditorHTML() };
+  if (!NOTE_ID) {
+    try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...payload, at: Date.now() })); dirty = false; } catch (_) {}
+    return;
+  }
+  if (!payload.title) { setIndicator('Add a title to save', true); return; }
+  if (saving && !keepalive) { scheduleAutosave(); return; }
+  saving = true; dirty = false; setIndicator('Saving…');
+  try {
+    const r = await fetch(`/api/note/${NOTE_ID.split('/').map(encodeURIComponent).join('/')}/autosave`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), keepalive });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+    const t = new Date(); setIndicator('Saved ' + t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+  } catch (err) {
+    dirty = true; setIndicator('Not saved — ' + (err.message || 'retrying'), true);
+    clearTimeout(autosaveTimer); autosaveTimer = setTimeout(autosave, 5000);
+  } finally { saving = false; }
+}
+const _markDirty = markDirty;
+markDirty = function () { _markDirty(); scheduleAutosave(); };
+editor.addEventListener('input', scheduleAutosave);
+titleInput.addEventListener('input', scheduleAutosave);
+tagsInput.addEventListener('input', scheduleAutosave);
+editor.addEventListener('click', e => { if (e.target.matches('.task-checkbox')) scheduleAutosave(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && dirty) autosave(true); });
+window.addEventListener('beforeunload', e => {
+  if (dirty && !submitting) { autosave(true); if (NOTE_ID) { e.preventDefault(); e.returnValue = ''; } }
+});
+// Offer to bring back an unsaved draft of a new note.
+if (!NOTE_ID && !editor.innerHTML.trim()) {
+  try {
+    const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null');
+    if (d && (d.content || d.title) && Date.now() - d.at < 7 * 864e5 &&
+        confirm('Restore the unsaved note you were writing' + (d.title ? ` (“${d.title}”)` : '') + '?')) {
+      titleInput.value = d.title || ''; tagsInput.value = d.tags || ''; editor.innerHTML = d.content || '';
+    } else if (d) { localStorage.removeItem(DRAFT_KEY); }
+  } catch (_) {}
+}
+
+// ---------- "Why are these related?" ----------
+document.querySelectorAll('.explain-toggle').forEach(btn => btn.addEventListener('click', async () => {
+  const box = document.querySelector(`.explain[data-for="${CSS.escape(btn.dataset.b)}"]`);
+  const open = !box.classList.contains('open');
+  box.classList.toggle('open', open); btn.setAttribute('aria-expanded', open);
+  btn.textContent = open ? 'Hide' : 'Why?';
+  if (!open || box.dataset.loaded) return;
+  box.textContent = 'Finding the matching passages…';
+  try {
+    const r = await fetch(`/api/explain?a=${encodeURIComponent(NOTE_ID)}&b=${encodeURIComponent(btn.dataset.b)}`);
+    const pairs = await r.json();
+    box.dataset.loaded = '1';
+    box.innerHTML = pairs.length ? pairs.map(p => `<div class="pair"><blockquote>${p.a}</blockquote><span title="similarity">↔ ${Math.round(p.similarity * 100)}%</span><blockquote>${p.b}${p.b_page ? ` <a href="${p.b_url}">p. ${p.b_page}</a>` : ''}</blockquote></div>`).join('')
+      : 'No single passage stands out — they share folder, links or overall topic.';
+  } catch (_) { box.textContent = 'Could not load the explanation.'; }
+}));
 
 updateToolbarState();
 </script>

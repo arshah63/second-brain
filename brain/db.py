@@ -18,6 +18,7 @@ import struct
 import sqlite_vec
 
 from brain.embeddings import get_embedding_dim, get_model_name
+from brain.sanitize import MARK_END, MARK_START, marked_text_to_html
 from brain.storage import _data_dir
 
 DB_PATH = _data_dir() / "brain.db"
@@ -60,6 +61,9 @@ def init_db() -> None:
         # vector dimension changes; the actual notes remain untouched.
         conn.execute("DROP TABLE IF EXISTS note_vectors")
         conn.execute("DROP TABLE IF EXISTS note_meta")
+        conn.execute("DROP TABLE IF EXISTS chunk_vectors")
+        conn.execute("DROP TABLE IF EXISTS chunks")
+        conn.execute("DROP TABLE IF EXISTS chunks_fts")
     conn.execute(
         f"""
         CREATE VIRTUAL TABLE IF NOT EXISTS note_vectors USING vec0(
@@ -123,6 +127,33 @@ def init_db() -> None:
         )
         """
     )
+    # Columns added in v0.6: note kind (note/pdf) and the stable note id.
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(note_files)")}
+    if "kind" not in cols:
+        conn.execute("ALTER TABLE note_files ADD COLUMN kind TEXT NOT NULL DEFAULT 'note'")
+    if "uid" not in cols:
+        conn.execute("ALTER TABLE note_files ADD COLUMN uid TEXT NOT NULL DEFAULT ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_note_files_uid ON note_files(uid)")
+    # Passage-level index: every note and PDF page split into chunks, each
+    # with its own embedding (chunk_vectors.rowid = chunks.id) and FTS entry.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS chunks (
+            id INTEGER PRIMARY KEY,
+            path TEXT NOT NULL,
+            ord INTEGER NOT NULL,
+            page INTEGER,
+            text TEXT NOT NULL,
+            text_hash TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_chunks_path ON chunks(path)")
+    conn.execute(f"CREATE VIRTUAL TABLE IF NOT EXISTS chunk_vectors USING vec0(embedding float[{dim}])")
+    conn.execute(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5("
+        "text, path UNINDEXED, chunk_id UNINDEXED, tokenize='porter')"
+    )
     conn.execute(
         "INSERT INTO brain_config(key, value) VALUES('embedding_model', ?) "
         "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -174,6 +205,7 @@ def delete_note(path: str) -> None:
     conn.execute("DELETE FROM notes_fts WHERE path = ?", (path,))
     conn.execute("DELETE FROM note_links WHERE src_path = ? OR dst_path = ?", (path, path))
     conn.execute("DELETE FROM note_link_targets WHERE src_path = ?", (path,))
+    _delete_chunks(conn, path)
     conn.commit()
     conn.close()
 
@@ -181,6 +213,10 @@ def delete_note(path: str) -> None:
 def distance_to_similarity(distance: float) -> float:
     """Convert L2 distance between normalized vectors to cosine similarity (0-1ish)."""
     return max(0.0, 1.0 - (distance ** 2) / 2)
+
+
+def similarity_to_distance(similarity: float) -> float:
+    return (max(0.0, 2.0 - 2.0 * similarity)) ** 0.5
 
 
 def get_vector(path: str) -> list[float] | None:
@@ -245,10 +281,25 @@ def find_related(path: str, top_k: int = 8, min_similarity: float = 0.35) -> lis
     # Over-fetch candidates so the folder/link bonuses can rescue notes whose
     # raw vector similarity alone wouldn't have made a tight top-k cut.
     candidates = knn_search(query_vec, max(64, top_k * 10), exclude_path=path)
+    # A note covering several topics has a diluted whole-note vector, so also
+    # let its single best-matching passage speak for it.
+    passage = passage_best(path)
+    if passage:
+        by_path = {p: [p, t, d] for p, t, d in candidates}
+        titles = metas_for([p for p in passage if p not in by_path])
+        for p, sim in passage.items():
+            dist = similarity_to_distance(sim)
+            if p in by_path:
+                by_path[p][2] = min(by_path[p][2], dist)
+            elif p in titles:
+                by_path[p] = [p, titles[p]["title"], dist]
+        candidates = [tuple(v) for v in by_path.values()]
     if not candidates:
         return []
 
-    folders = _folders_for([c[0] for c in candidates])
+    # Include the note itself: its folder must come from the same (relative)
+    # source as the candidates', or the same-folder bonus never matches.
+    folders = _folders_for([c[0] for c in candidates] + [path])
     query_folder = folders.get(path, os.path.dirname(path))
     linked = {p for p, _ in get_outgoing_links(path)} | {p for p, _ in get_backlinks(path)}
 
@@ -300,17 +351,19 @@ def get_all_vectors() -> list[tuple[str, str, list[float]]]:
 # ---------------------------------------------------------------------------
 
 def upsert_file_meta(path: str, title: str, tags: list[str], created: str,
-                     updated: str, folder: str, content_hash: str) -> None:
+                     updated: str, folder: str, content_hash: str,
+                     kind: str = "note", uid: str = "") -> None:
     conn = get_connection()
     conn.execute(
         """
-        INSERT INTO note_files(path, title, tags, created, updated, folder, content_hash)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO note_files(path, title, tags, created, updated, folder, content_hash, kind, uid)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(path) DO UPDATE SET
             title=excluded.title, tags=excluded.tags, created=excluded.created,
-            updated=excluded.updated, folder=excluded.folder, content_hash=excluded.content_hash
+            updated=excluded.updated, folder=excluded.folder, content_hash=excluded.content_hash,
+            kind=excluded.kind, uid=excluded.uid
         """,
-        (path, title, json.dumps(tags), created, updated, folder, content_hash),
+        (path, title, json.dumps(tags), created, updated, folder, content_hash, kind, uid),
     )
     conn.commit()
     conn.close()
@@ -319,7 +372,7 @@ def upsert_file_meta(path: str, title: str, tags: list[str], created: str,
 def get_file_meta(path: str) -> dict | None:
     conn = get_connection()
     row = conn.execute(
-        "SELECT path, title, tags, created, updated, folder, content_hash "
+        "SELECT path, title, tags, created, updated, folder, content_hash, kind, uid "
         "FROM note_files WHERE path = ?", (path,)
     ).fetchone()
     conn.close()
@@ -328,7 +381,17 @@ def get_file_meta(path: str) -> dict | None:
     return {
         "path": row[0], "title": row[1], "tags": json.loads(row[2]),
         "created": row[3], "updated": row[4], "folder": row[5], "content_hash": row[6],
+        "kind": row[7], "uid": row[8],
     }
+
+
+def get_meta_by_uid(uid: str) -> dict | None:
+    if not uid:
+        return None
+    conn = get_connection()
+    row = conn.execute("SELECT path FROM note_files WHERE uid = ? LIMIT 1", (uid,)).fetchone()
+    conn.close()
+    return get_file_meta(row[0]) if row else None
 
 
 def list_files(folder: str | None = None, limit: int = 50, offset: int = 0) -> list[dict]:
@@ -336,20 +399,20 @@ def list_files(folder: str | None = None, limit: int = 50, offset: int = 0) -> l
     conn = get_connection()
     if folder:
         rows = conn.execute(
-            "SELECT path, title, tags, created, updated, folder FROM note_files "
+            "SELECT path, title, tags, created, updated, folder, kind FROM note_files "
             "WHERE folder = ? ORDER BY updated DESC, path LIMIT ? OFFSET ?",
             (folder, limit, offset),
         ).fetchall()
     else:
         rows = conn.execute(
-            "SELECT path, title, tags, created, updated, folder FROM note_files "
+            "SELECT path, title, tags, created, updated, folder, kind FROM note_files "
             "ORDER BY updated DESC, path LIMIT ? OFFSET ?",
             (limit, offset),
         ).fetchall()
     conn.close()
     return [
         {"path": r[0], "title": r[1], "tags": json.loads(r[2]),
-         "created": r[3], "updated": r[4], "folder": r[5]}
+         "created": r[3], "updated": r[4], "folder": r[5], "kind": r[6]}
         for r in rows
     ]
 
@@ -443,6 +506,11 @@ def prune_missing(live_paths: set[str]) -> int:
         conn.execute("DELETE FROM notes_fts WHERE path = ?", (path,))
         conn.execute("DELETE FROM note_links WHERE src_path = ? OR dst_path = ?", (path, path))
         conn.execute("DELETE FROM note_link_targets WHERE src_path = ?", (path,))
+        _delete_chunks(conn, path)
+    # Chunks can also outlive their note_files row (e.g. an interrupted index run).
+    for (path,) in conn.execute("SELECT DISTINCT path FROM chunks").fetchall():
+        if path not in live_paths:
+            _delete_chunks(conn, path)
     conn.commit()
     conn.close()
     return len(stale)
@@ -479,28 +547,29 @@ def search_fts(query: str, limit: int = 50, folder: str | None = None) -> list[d
         rows = conn.execute(
             """
             SELECT f.path, f.title,
-                   snippet(notes_fts, 2, '<mark>', '</mark>', '…', 16) AS snip
+                   snippet(notes_fts, 2, ?, ?, '…', 16) AS snip
             FROM notes_fts
             JOIN note_files f ON f.path = notes_fts.path
             WHERE notes_fts MATCH ? AND f.folder = ?
             ORDER BY rank LIMIT ?
             """,
-            (q, folder, limit),
+            (MARK_START, MARK_END, q, folder, limit),
         ).fetchall()
     else:
         rows = conn.execute(
             """
             SELECT f.path, f.title,
-                   snippet(notes_fts, 2, '<mark>', '</mark>', '…', 16) AS snip
+                   snippet(notes_fts, 2, ?, ?, '…', 16) AS snip
             FROM notes_fts
             JOIN note_files f ON f.path = notes_fts.path
             WHERE notes_fts MATCH ?
             ORDER BY rank LIMIT ?
             """,
-            (q, limit),
+            (MARK_START, MARK_END, q, limit),
         ).fetchall()
     conn.close()
-    return [{"path": r[0], "title": r[1], "snippet": r[2]} for r in rows]
+    # The snippet is note/PDF text: escape it, then add the highlight tags.
+    return [{"path": r[0], "title": r[1], "snippet": marked_text_to_html(r[2])} for r in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -616,3 +685,143 @@ def knn_neighbors(path: str, k: int = 10, min_similarity: float = 0.35) -> list[
             out.append((cand_path, cand_title, sim))
     out.sort(key=lambda r: r[2], reverse=True)
     return out[:k]
+
+
+# ---------------------------------------------------------------------------
+# Passage-level (chunk) index
+# ---------------------------------------------------------------------------
+
+def _delete_chunks(conn, path: str) -> None:
+    ids = [r[0] for r in conn.execute("SELECT id FROM chunks WHERE path = ?", (path,))]
+    for cid in ids:
+        conn.execute("DELETE FROM chunk_vectors WHERE rowid = ?", (cid,))
+    conn.execute("DELETE FROM chunks_fts WHERE path = ?", (path,))
+    conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
+
+
+def has_chunks(path: str) -> bool:
+    conn = get_connection()
+    row = conn.execute("SELECT 1 FROM chunks WHERE path = ? LIMIT 1", (path,)).fetchone()
+    conn.close()
+    return row is not None
+
+
+def _unpack(blob) -> list[float]:
+    return list(struct.unpack(f"{get_embedding_dim()}f", blob))
+
+
+def existing_chunk_vectors(path: str) -> dict[str, list[float]]:
+    """{text_hash: vector} for a note's current chunks, so re-indexing an
+    edited note (or a PDF whose notes changed) only embeds what's new."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT c.text_hash, v.embedding FROM chunks c JOIN chunk_vectors v ON v.rowid = c.id WHERE c.path = ?",
+        (path,),
+    ).fetchall()
+    conn.close()
+    return {h: _unpack(blob) for h, blob in rows}
+
+
+def replace_chunks(path: str, chunks: list[dict]) -> None:
+    """Swap a note's chunks for new ones. Each chunk: ord, page, text, text_hash, vector."""
+    conn = get_connection()
+    _delete_chunks(conn, path)
+    for c in chunks:
+        cur = conn.execute(
+            "INSERT INTO chunks(path, ord, page, text, text_hash) VALUES (?, ?, ?, ?, ?)",
+            (path, c["ord"], c.get("page"), c["text"], c["text_hash"]),
+        )
+        cid = cur.lastrowid
+        conn.execute("INSERT INTO chunk_vectors(rowid, embedding) VALUES (?, ?)",
+                     (cid, sqlite_vec.serialize_float32(c["vector"])))
+        conn.execute("INSERT INTO chunks_fts(text, path, chunk_id) VALUES (?, ?, ?)", (c["text"], path, cid))
+    conn.commit()
+    conn.close()
+
+
+def chunk_count(path: str) -> int:
+    conn = get_connection()
+    n = conn.execute("SELECT COUNT(*) FROM chunks WHERE path = ?", (path,)).fetchone()[0]
+    conn.close()
+    return n
+
+
+def chunks_for(path: str) -> list[dict]:
+    """A note's chunks with vectors, in reading order."""
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT c.id, c.ord, c.page, c.text, v.embedding FROM chunks c "
+        "JOIN chunk_vectors v ON v.rowid = c.id WHERE c.path = ? ORDER BY c.ord",
+        (path,),
+    ).fetchall()
+    conn.close()
+    return [{"id": r[0], "ord": r[1], "page": r[2], "text": r[3], "vector": _unpack(r[4])} for r in rows]
+
+
+def knn_chunks(query_vector: list[float], k: int = 50) -> list[dict]:
+    """Nearest passages across every note and PDF, best first."""
+    k = max(1, min(int(k), 4000))
+    conn = get_connection()
+    rows = conn.execute(
+        f"""
+        SELECT c.id, c.path, c.page, c.text, v.distance
+        FROM chunk_vectors v JOIN chunks c ON c.id = v.rowid
+        WHERE v.embedding MATCH ? AND k = {k}
+        ORDER BY v.distance
+        """,
+        (sqlite_vec.serialize_float32(query_vector),),
+    ).fetchall()
+    conn.close()
+    return [{"id": r[0], "path": r[1], "page": r[2], "text": r[3],
+             "similarity": distance_to_similarity(r[4])} for r in rows]
+
+
+def search_chunks_fts(query: str, limit: int = 50) -> list[dict]:
+    """Keyword search at passage level (BM25-ranked)."""
+    q = _fts_query(query)
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT c.id, c.path, c.page, c.text FROM chunks_fts "
+            "JOIN chunks c ON c.id = chunks_fts.chunk_id "
+            "WHERE chunks_fts MATCH ? ORDER BY rank LIMIT ?",
+            (q, limit),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        rows = []
+    conn.close()
+    return [{"id": r[0], "path": r[1], "page": r[2], "text": r[3]} for r in rows]
+
+
+def metas_for(paths: list[str]) -> dict[str, dict]:
+    """{path: {title, folder, kind, uid}} for many notes in one query."""
+    if not paths:
+        return {}
+    conn = get_connection()
+    out = {}
+    unique = list(dict.fromkeys(paths))
+    for i in range(0, len(unique), 500):
+        part = unique[i:i + 500]
+        placeholders = ",".join("?" for _ in part)
+        for r in conn.execute(
+            f"SELECT path, title, folder, kind, uid FROM note_files WHERE path IN ({placeholders})", part
+        ):
+            out[r[0]] = {"title": r[1], "folder": r[2], "kind": r[3], "uid": r[4]}
+    conn.close()
+    return out
+
+
+def passage_best(path: str, k: int = 30, max_chunks: int = 12) -> dict[str, float]:
+    """{other_path: best passage-to-passage similarity} for a note's passages.
+    Long documents are sampled evenly so the whole PDF is represented."""
+    chunks = chunks_for(path)
+    if len(chunks) > max_chunks:
+        step = len(chunks) / max_chunks
+        chunks = [chunks[int(i * step)] for i in range(max_chunks)]
+    best: dict[str, float] = {}
+    for c in chunks:
+        for hit in knn_chunks(c["vector"], k=k):
+            p = hit["path"]
+            if p != path and hit["similarity"] > best.get(p, -1.0):
+                best[p] = hit["similarity"]
+    return best

@@ -29,8 +29,10 @@
     {% if selected_folder %}<p class="meta" style="margin-top:-.4rem;margin-bottom:1rem;">📁 {{ selected_folder }}</p>{% endif %}
     {% if notes %}
       {% for note in notes %}
-      <a class="note-card" href="/note/{{ note.id }}">
-        <h3>{{ note.title }}</h3>
+      <a class="note-card" href="/note/{{ note.id }}{% if note.hit_page %}?page={{ note.hit_page }}{% endif %}">
+        <h3>{% if note.kind == 'pdf' %}<i class="fa fa-file-pdf" style="color:#b5482a"></i> {% endif %}{{ note.title }}
+          {% if note.hit_page %}<span class="pill pdf">p. {{ note.hit_page }}</span>{% endif %}
+          {% if note.match == 'meaning' %}<span class="pill meaning" title="Matched by meaning, not exact words">by meaning</span>{% endif %}</h3>
         <div class="meta">{{ note.updated or note.created }}{% if note.folder %} · 📁 {{ note.folder }}{% endif %}{% for tag in note.tags %}<span class="tag">{{ tag }}</span>{% endfor %}</div>
         {% if note.snippet %}<div class="search-snippet">{{ note.snippet|safe }}</div>{% endif %}
       </a>
@@ -44,7 +46,7 @@
       {% endif %}
     {% else %}
       <div class="empty-state">
-        {% if query %}No notes match “{{ query }}”.{% else %}No notes here yet. <a href="/new">Create one</a>.{% endif %}
+        {% if query %}No notes match “{{ query }}”. <a href="/ask?q={{ query|urlencode }}">Ask your notes instead?</a>{% else %}No notes here yet. <a href="/new{% if selected_folder %}?folder={{ selected_folder|urlencode }}{% endif %}">Create one</a> or <a href="/import">import PDFs</a>.{% endif %}
       </div>
     {% endif %}
   </section>

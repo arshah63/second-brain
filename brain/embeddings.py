@@ -22,7 +22,12 @@ def _get_local_model():
     name = get_model_name()
     if _model is None or _model_name != name:
         from sentence_transformers import SentenceTransformer
-        _model = SentenceTransformer(name)
+        try:
+            # Use the downloaded copy without contacting Hugging Face: faster
+            # startup, and it works offline.
+            _model = SentenceTransformer(name, local_files_only=True)
+        except Exception:
+            _model = SentenceTransformer(name)  # first run: download once
         _model_name = name
     return _model
 

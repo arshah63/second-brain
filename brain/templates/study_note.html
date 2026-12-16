@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Flashcards — {{ note.title }}{% endblock %}
+{% block content %}
+<style>
+  .cand { display:grid; grid-template-columns:auto 1fr 1fr; gap:.6rem; align-items:start; padding:.7rem 0; border-top:1px solid var(--border); }
+  .cand textarea { min-height:3.2rem; }
+  .cand .prev img.math-display { max-width:100%; }
+  .existing { display:grid; grid-template-columns:1fr 1fr auto; gap:.8rem; padding:.6rem 0; border-top:1px solid var(--border); font-size:.9rem; align-items:start; }
+  .existing img.math-display { max-width:100%; }
+</style>
+<div style="max-width:980px;margin:0 auto;">
+  <p><a href="/note/{{ note.id }}" class="muted" style="text-decoration:none">← {{ note.title }}</a></p>
+  <h2 style="margin-top:0"><i class="fa fa-graduation-cap"></i> Flashcards</h2>
+
+  <form method="post" class="card" id="cards-form">
+    <div style="display:flex;align-items:center;gap:.6rem">
+      <h3 style="margin:0;flex:1">Suggested cards</h3>
+      {% if ai_ready %}<button type="button" class="btn btn-secondary" id="ai-btn"><i class="fa fa-wand-magic-sparkles"></i> Suggest more with AI</button>
+      {% else %}<a class="muted" href="/settings" style="font-size:.85rem">Set up an AI model for more suggestions</a>{% endif %}
+    </div>
+    <p class="muted" style="font-size:.85rem">Tick the cards to keep. You can edit the question and answer before adding.</p>
+    <div id="cands">
+      {% for s in suggestions %}
+      <div class="cand">
+        <input type="checkbox" name="pick" value="{{ loop.index0 }}" checked aria-label="Keep this card">
+        <textarea class="plain" name="front_{{ loop.index0 }}">{{ s.front|unhtml }}</textarea>
+        <div>
+          {% if s.kind == 'equation' %}<div class="prev">{{ s.preview|safe }}</div><input type="hidden" name="back_{{ loop.index0 }}" value="{{ s.back }}">
+          {% else %}<textarea class="plain" name="back_{{ loop.index0 }}">{{ s.back|unhtml }}</textarea>{% endif %}
+          <input type="hidden" name="source_{{ loop.index0 }}" value="auto">
+        </div>
+      </div>
+      {% else %}
+      <p class="muted" id="none">No cards could be suggested automatically — they come from definitions (“X is the…”), <b>bold</b> terms and equations.{% if ai_ready %} Try “Suggest more with AI”.{% endif %}</p>
+      {% endfor %}
+    </div>
+    <button class="btn" type="submit" style="margin-top:.8rem">Add selected cards</button>
+  </form>
+
+  {% if existing %}
+  <div class="card">
+    <h3 style="margin-top:0">Cards from this note ({{ existing|length }})</h3>
+    {% for c in existing %}
+    <div class="existing" id="card-{{ c.id }}">
+      <div>{{ c.front_html|safe }}</div><div>{{ c.back_html|safe }}</div>
+      <div><span class="muted" style="font-size:.78rem">due {{ c.due }}</span>
+        <button class="btn btn-secondary" style="padding:.3rem .6rem" onclick="delCard({{ c.id }})" title="Delete card"><i class="fa fa-trash"></i></button></div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+<script>
+const NOTE_ID = {{ note.id|tojson }};
+async function delCard(id) {
+  if (!confirm('Delete this card and its review history?')) return;
+  await fetch(`/api/study/card/${id}/delete`, { method:'POST' });
+  document.getElementById('card-' + id).remove();
+}
+const aiBtn = document.getElementById('ai-btn');
+if (aiBtn) aiBtn.onclick = async () => {
+  aiBtn.disabled = true; aiBtn.textContent = 'Asking the model…';
+  try {
+    const r = await fetch(`/api/study/note/${NOTE_ID.split('/').map(encodeURIComponent).join('/')}/ai`, { method:'POST' });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'failed');
+    const box = document.getElementById('cands'); const none = document.getElementById('none'); if (none) none.remove();
+    let i = box.querySelectorAll('.cand').length;
+    const div = document.createElement('div');
+    d.cards.forEach(c => {
+      const row = document.createElement('div'); row.className = 'cand';
+      row.innerHTML = `<input type="checkbox" name="pick" value="${i}" checked><textarea class="plain" name="front_${i}"></textarea><div><textarea class="plain" name="back_${i}"></textarea><input type="hidden" name="source_${i}" value="ai"></div>`;
+      const ta = row.querySelectorAll('textarea'); const tmp = document.createElement('textarea');
+      tmp.innerHTML = c.front; ta[0].value = tmp.value; tmp.innerHTML = c.back; ta[1].value = tmp.value;
+      box.appendChild(row); i++;
+    });
+    aiBtn.textContent = `Added ${d.cards.length} AI suggestions`;
+  } catch (e) { aiBtn.disabled = false; aiBtn.textContent = 'Suggest more with AI'; alert('Could not get AI suggestions: ' + e.message); }
+};
+</script>
+{% endblock %}

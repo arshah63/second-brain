@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Review — Second Brain{% endblock %}
+{% block content %}
+<style>
+  .flashcard { max-width:720px; margin:0 auto; background:white; border:1px solid var(--border); border-radius:14px; padding:2rem 2.2rem; min-height:280px; box-shadow:0 6px 24px rgba(30,40,60,.06); }
+  .flashcard .face { font-size:1.15rem; line-height:1.6; }
+  .flashcard .back { border-top:1px dashed var(--border); margin-top:1.3rem; padding-top:1.1rem; display:none; }
+  .flashcard.revealed .back { display:block; }
+  .flashcard img.math-display { display:block; max-width:100%; margin:.6rem auto; }
+  .flashcard img.math-inline { height:1.4em; vertical-align:-.25em; }
+  .grades { display:none; gap:.5rem; justify-content:center; margin-top:1.2rem; }
+  .flashcard.revealed ~ .grades { display:flex; }
+  .grades .btn { min-width:110px; flex-direction:column; gap:.1rem; }
+  .grades small { opacity:.8; font-size:.72rem; }
+  .g-again { background:#d64545; } .g-hard { background:#e67e22; } .g-good { background:#2e8b57; } .g-easy { background:#3478c8; }
+  .reveal { display:flex; justify-content:center; margin-top:1.2rem; }
+  .flashcard.revealed ~ .reveal { display:none; }
+</style>
+<div style="max-width:720px;margin:0 auto .8rem;display:flex;align-items:center;gap:1rem">
+  <a href="/study" class="muted" style="text-decoration:none">← Study</a>
+  <span class="muted" style="margin-left:auto" id="counter"></span>
+</div>
+<div id="session">
+  <div class="flashcard" id="card"><div class="face" id="front">Loading…</div><div class="back face" id="back"></div>
+    <div class="muted" style="font-size:.8rem;margin-top:1.2rem" id="source"></div></div>
+  <div class="reveal"><button class="btn" id="reveal">Show answer <span class="kbd" style="margin-left:.5rem">space</span></button></div>
+  <div class="grades">
+    <button class="btn g-again" data-g="again">Again<small>1 · today</small></button>
+    <button class="btn g-hard" data-g="hard">Hard<small>2</small></button>
+    <button class="btn g-good" data-g="good">Good<small>3</small></button>
+    <button class="btn g-easy" data-g="easy">Easy<small>4</small></button>
+  </div>
+</div>
+<script>
+const DECK = {{ deck|tojson }};
+let queue = [], current = null, done = 0;
+const cardEl = document.getElementById('card');
+async function load() {
+  const url = '/api/study/due' + (DECK !== null ? '?deck=' + encodeURIComponent(DECK) : '');
+  queue = await (await fetch(url)).json();
+  next();
+}
+function next() {
+  current = queue.shift();
+  document.getElementById('counter').textContent = current ? `${done} reviewed · ${queue.length + 1} to go` : '';
+  if (!current) {
+    document.getElementById('session').innerHTML = `<div class="flashcard" style="text-align:center"><h2>All done for now 🎉</h2><p class="muted">${done} card${done === 1 ? '' : 's'} reviewed. Cards come back when they're due.</p><a class="btn" href="/study">Back to Study</a></div>`;
+    return;
+  }
+  cardEl.classList.remove('revealed');
+  document.getElementById('front').innerHTML = current.front;
+  document.getElementById('back').innerHTML = current.back;
+  document.getElementById('source').innerHTML = current.note_url ? `From <a href="${current.note_url}">${current.note_title.replace(/</g,'&lt;')}</a>` : '';
+}
+function reveal() { if (current) cardEl.classList.add('revealed'); }
+async function grade(g) {
+  if (!current || !cardEl.classList.contains('revealed')) return;
+  const card = current;
+  done++;
+  if (g === 'again') queue.push(card);       // see it again this session
+  next();
+  fetch('/api/study/grade', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ id: card.id, grade: g }) });
+}
+document.getElementById('reveal').onclick = reveal;
+document.querySelectorAll('.grades .btn').forEach(b => b.onclick = () => grade(b.dataset.g));
+document.addEventListener('keydown', e => {
+  if (e.target.closest('input,textarea') || document.getElementById('palette').classList.contains('open')) return;
+  if (e.key === ' ') { e.preventDefault(); reveal(); }
+  const map = { '1':'again', '2':'hard', '3':'good', '4':'easy' };
+  if (map[e.key]) grade(map[e.key]);
+});
+load();
+</script>
+{% endblock %}

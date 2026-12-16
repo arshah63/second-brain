@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Ask — Second Brain{% endblock %}
+{% block content %}
+<style>
+  .ask-box { display:flex; gap:.5rem; } .ask-box input { margin:0; font-size:1.05rem; padding:.8rem 1rem; }
+  .answer { font-size:1rem; line-height:1.7; } .answer p:first-child { margin-top:0; }
+  .cite { font-size:.78em; vertical-align:super; text-decoration:none; color:var(--accent); font-weight:650; padding:0 .08rem; }
+  .source { display:grid; grid-template-columns:2rem 1fr; gap:.4rem; padding:.6rem 0; border-top:1px solid var(--border); font-size:.88rem; }
+  .source .n { color:var(--accent); font-weight:700; } .source a { color:var(--text); font-weight:600; text-decoration:none; }
+  .source .excerpt { color:#4a5260; margin-top:.2rem; }
+  .spinner { display:inline-block; width:14px; height:14px; border:2px solid #c9d8ff; border-top-color:var(--accent); border-radius:50%; animation:spin 1s linear infinite; vertical-align:-2px; margin-right:.4rem; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+</style>
+<div style="max-width:860px;margin:0 auto;">
+  <h2 style="margin-top:0"><i class="fa fa-comments"></i> Ask your notes{% if scope_title %} <span class="muted" style="font-size:.95rem;font-weight:400">— about “{{ scope_title }}” · <a href="/ask">ask everything</a></span>{% endif %}</h2>
+  <form class="ask-box" id="ask-form">
+    <input type="text" id="q" value="{{ q }}" placeholder="e.g. Why do small ions have larger solvation energies?" autofocus autocomplete="off">
+    <button class="btn" type="submit">Ask</button>
+  </form>
+  <p class="muted" style="font-size:.8rem;margin:.5rem 0 1.2rem;">
+    {% if provider == 'anthropic' %}Answers are written by Claude from your notes. The passages used are sent to Anthropic.
+    {% elif provider == 'ollama' %}Answers are written by a model running on your computer (Ollama). Nothing leaves this machine.
+    {% else %}No AI model is set up, so you'll see the most relevant passages without a written answer. <a href="/settings">Set one up</a>.{% endif %}
+  </p>
+  <div id="result"></div>
+</div>
+<script>
+const SCOPE = {{ scope|tojson }};
+const form = document.getElementById('ask-form'), qInput = document.getElementById('q'), out = document.getElementById('result');
+async function run(q) {
+  if (!q.trim()) return;
+  const url = new URL(location); url.searchParams.set('q', q); history.replaceState(null, '', url);
+  out.innerHTML = '<div class="card"><span class="spinner"></span> Reading your notes…</div>';
+  try {
+    const r = await fetch('/api/ask', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ q, scope: SCOPE }) });
+    const d = await r.json();
+    let html = '';
+    if (d.answer_html) html += `<div class="card answer">${d.answer_html}</div>`;
+    else if (d.error) html += `<div class="flash">The model couldn't answer: ${d.error.replace(/</g,'&lt;')}. The most relevant passages are below. <a href="/settings">Check settings</a>.</div>`;
+    else if (!d.sources.length) html += `<div class="empty-state">Nothing in your notes seems to match that question. Try different words, or import the relevant PDF.</div>`;
+    else html += `<p class="muted" style="margin:0 0 .6rem">The passages that best match your question:</p>`;
+    if (d.sources.length) {
+      html += '<div class="card"><h3 style="font-size:.9rem;margin:0 0 .3rem;color:var(--accent)">Sources</h3>' + d.sources.map(s => `
+        <div class="source" id="src-${s.n}"><span class="n">[${s.n}]</span><div><a href="${s.url}">${s.kind === 'pdf' ? '<i class="fa fa-file-pdf"></i> ' : ''}${s.title.replace(/</g,'&lt;')}${s.page ? ' — p. ' + s.page : ''}</a>
+        <div class="excerpt">${s.excerpt}${s.excerpt.length >= 400 ? '…' : ''}</div></div></div>`).join('') + '</div>';
+    }
+    out.innerHTML = html;
+  } catch (e) { out.innerHTML = '<div class="flash">Something went wrong. Is the server still running?</div>'; }
+}
+form.addEventListener('submit', e => { e.preventDefault(); run(qInput.value); });
+if (qInput.value.trim()) run(qInput.value);
+</script>
+{% endblock %}

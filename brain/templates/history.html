@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}History — {{ note.title }}{% endblock %}
+{% block content %}
+<div class="layout" style="grid-template-columns:280px minmax(0,1fr)">
+  <aside class="sidebar">
+    <div class="sidebar-title">Versions of “{{ note.title }}”</div>
+    <div class="folder-list">
+      <a href="/note/{{ note.id }}"><span><b>Current version</b></span><span class="count">{{ note.updated }}</span></a>
+      {% for v in versions %}
+      <a href="?v={{ v.version }}" class="{% if preview and preview.version == v.version %}active{% endif %}"><span>{{ v.saved_at }}</span><span class="count">{{ (v.size / 1024)|round(1) }} KB</span></a>
+      {% else %}
+      <p class="muted" style="font-size:.85rem;padding:.4rem .6rem">No earlier versions yet. A version is kept each time you save, and every 10 minutes while autosaving.</p>
+      {% endfor %}
+    </div>
+  </aside>
+  <section>
+    {% if preview %}
+      <div style="display:flex;gap:.6rem;align-items:center;margin-bottom:.8rem">
+        <h2 style="margin:0;flex:1">{{ preview.title }} <span class="muted" style="font-size:.9rem;font-weight:400">— saved {{ preview.version[:4] }}-{{ preview.version[4:6] }}-{{ preview.version[6:8] }} {{ preview.version[9:11] }}:{{ preview.version[11:13] }}</span></h2>
+        <form method="post" action="/note/{{ note.id }}/history/{{ preview.version }}/restore" onsubmit="return confirm('Replace the current note with this version? The current version is kept in history.')">
+          <button class="btn" type="submit"><i class="fa fa-clock-rotate-left"></i> Restore this version</button>
+        </form>
+      </div>
+      <div class="note-view">{{ preview.html|safe }}</div>
+    {% else %}
+      <div class="empty-state">Choose a version on the left to preview it.</div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

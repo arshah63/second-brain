@@ -124,6 +124,55 @@
   .graph-focus { display:flex; gap:.4rem; align-items:center; margin-left:auto; }
   .graph-focus input { padding:.3rem .6rem; border:1px solid var(--border); border-radius:8px; font-size:.82rem; }
   .graph-mode { font-size:.78rem; color:#9aa3b2; }
+  /* --- v0.6 --- */
+  .palette-btn { display:flex; align-items:center; gap:.45rem; margin-left:.5rem; border:1px solid var(--border); background:#f6f7fa; color:var(--muted); border-radius:8px; padding:.42rem .7rem; font-size:.85rem; cursor:pointer; min-width:190px; }
+  .palette-btn kbd, .kbd { margin-left:auto; font:inherit; font-size:.72rem; border:1px solid var(--border); border-bottom-width:2px; border-radius:4px; padding:0 .3rem; background:white; color:var(--muted); }
+  .badge { display:inline-block; min-width:1.2rem; padding:0 .35rem; border-radius:999px; background:var(--accent); color:white; font-size:.72rem; text-align:center; }
+  .overlay { position:fixed; inset:0; background:rgba(20,26,40,.35); z-index:100; display:none; align-items:flex-start; justify-content:center; padding-top:12vh; }
+  .overlay.open { display:flex; }
+  .palette { width:min(640px, 92vw); background:white; border-radius:12px; box-shadow:0 24px 60px rgba(20,30,60,.3); overflow:hidden; }
+  .palette input { width:100%; border:0; border-bottom:1px solid var(--border); padding:1rem 1.1rem; font-size:1.05rem; outline:0; margin:0; border-radius:0; }
+  .palette-list { max-height:min(420px, 60vh); overflow:auto; padding:.35rem; }
+  .palette-item { display:flex; align-items:center; gap:.6rem; padding:.55rem .7rem; border-radius:8px; color:var(--text); text-decoration:none; cursor:pointer; font-size:.93rem; }
+  .palette-item .hint { margin-left:auto; color:var(--muted); font-size:.75rem; }
+  .palette-item.sel { background:var(--soft); color:var(--accent); }
+  .palette-section { font-size:.7rem; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); padding:.5rem .7rem .2rem; }
+  .palette-foot { border-top:1px solid var(--border); padding:.45rem .9rem; font-size:.75rem; color:var(--muted); display:flex; gap:1rem; }
+  .drop-zone-overlay { position:fixed; inset:0; z-index:120; background:rgba(79,124,255,.12); border:3px dashed var(--accent); display:none; align-items:center; justify-content:center; font-size:1.3rem; color:var(--accent); font-weight:650; }
+  .drop-zone-overlay.open { display:flex; }
+  .card { background:white; border:1px solid var(--border); border-radius:10px; padding:1.1rem 1.3rem; margin-bottom:1rem; }
+  .card h2, .card h3 { margin-top:0; }
+  .muted { color:var(--muted); }
+  .pill { display:inline-block; font-size:.7rem; padding:.05rem .45rem; border-radius:999px; border:1px solid var(--border); color:var(--muted); margin-left:.35rem; vertical-align:1px; }
+  .pill.meaning { border-color:#c9d8ff; color:#2b4acb; background:#f1f5ff; }
+  .pill.pdf { border-color:#f3c7b8; color:#b5482a; background:#fff4f0; }
+  .explain-toggle { background:none; border:0; color:var(--accent); cursor:pointer; font-size:.78rem; padding:0 .3rem; }
+  .explain { margin:.35rem 0 .6rem .2rem; font-size:.82rem; color:#4a5260; display:none; }
+  .explain.open { display:block; }
+  .explain .pair { display:grid; grid-template-columns:1fr auto 1fr; gap:.5rem; align-items:start; margin-bottom:.4rem; }
+  .explain blockquote { margin:0; padding:.35rem .55rem; background:white; border-left:3px solid #c9d8ff; border-radius:4px; }
+  .modal { width:min(720px, 94vw); background:white; border-radius:12px; box-shadow:0 24px 60px rgba(20,30,60,.3); padding:1.1rem 1.2rem; }
+  .modal h3 { margin:0 0 .7rem; }
+  .modal textarea { width:100%; min-height:110px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:.95rem; padding:.6rem .7rem; border:1px solid var(--border); border-radius:8px; }
+  .math-preview { min-height:70px; border:1px dashed var(--border); border-radius:8px; margin:.7rem 0; padding:.7rem; display:flex; align-items:center; justify-content:center; background:#fbfcfe; overflow:auto; }
+  .math-preview img { max-width:100%; }
+  .math-preview .err { color:#b5482a; font-size:.85rem; }
+  .modal-actions { display:flex; gap:.5rem; align-items:center; }
+  .modal-actions .spacer { flex:1; }
+  [hidden] { display:none !important; }
+  /* Equations: matplotlib renders at 10pt, so scale display equations up to read
+     comfortably next to 16px body text, and size inline ones to the line. */
+  #editor .math-source.math-display, #editor .math-source.math-block { display:block; width:fit-content; max-width:100%; margin:.7rem auto; padding:.45rem .8rem; background:transparent; }
+  #editor .math-source img.math-display, .note-view img.math-display, .flashcard img.math-display, .math-preview img.math-display, .existing img.math-display, .cand .prev img.math-display { zoom:1.5; display:block; max-width:100%; margin:0 auto; }
+  #editor .math-source img.math-inline, .note-view img.math-inline, .flashcard img.math-inline, .math-preview img.math-inline { height:1.35em; width:auto; vertical-align:-.3em; }
+  .math-preview img.math-inline { zoom:1.6; }
+  #editor .math-source { cursor:pointer; }
+  #editor .math-source:hover { outline:2px solid #c9d8ff; outline-offset:1px; }
+  .save-indicator { font-size:.8rem; color:var(--muted); }
+  .save-indicator.err { color:#b5482a; }
+  textarea.plain { width:100%; padding:.55rem .7rem; border:1px solid var(--border); border-radius:7px; font:inherit; font-size:.92rem; }
+  .settings-grid { display:grid; grid-template-columns:200px 1fr; gap:.4rem 1rem; align-items:center; }
+  input[type=password], input[type=url] { width:100%; padding:.6rem .8rem; border:1px solid var(--border); border-radius:7px; font-size:.95rem; }
   @media (max-width:760px) { header { padding:.65rem .8rem; } .nav a { padding:.45rem .5rem; } main { padding:1rem; } .layout { grid-template-columns:1fr; } .sidebar { position:static; } }
 </style>
 {% block head %}{% endblock %}
@@ -133,9 +182,17 @@
   <div class="header-left">
     <a class="logo" href="/">second<span>brain</span></a>
     <nav class="nav"><a class="home-btn" href="/" title="Back to notes"><i class="fa fa-home"></i> Home</a></nav>
+    <button type="button" class="palette-btn" id="palette-open" title="Search or jump anywhere (⌘K / Ctrl+K)"><i class="fa fa-search"></i> Search… <kbd>⌘K</kbd></button>
   </div>
   <div class="header-right">
-    <nav class="nav"><a href="/graph" class="{% if request.path == '/graph' %}active{% endif %}"><i class="fa fa-share-alt"></i> Graph</a><a href="/trash" class="{% if request.path == '/trash' %}active{% endif %}"><i class="fa fa-trash"></i> Trash</a></nav>
+    <nav class="nav">
+      <a href="/ask" class="{% if request.path == '/ask' %}active{% endif %}"><i class="fa fa-comments"></i> Ask</a>
+      <a href="/study" class="{% if request.path.startswith('/study') %}active{% endif %}"><i class="fa fa-graduation-cap"></i> Study{% if cards_due %} <span class="badge" title="Cards due today">{{ cards_due }}</span>{% endif %}</a>
+      <a href="/graph" class="{% if request.path == '/graph' %}active{% endif %}"><i class="fa fa-share-alt"></i> Graph</a>
+      <a href="/import" class="{% if request.path == '/import' %}active{% endif %}" title="Import PDFs and text files"><i class="fa fa-file-import"></i> Import</a>
+      <a href="/trash" class="{% if request.path == '/trash' %}active{% endif %}" title="Trash"><i class="fa fa-trash"></i></a>
+      <a href="/settings" class="{% if request.path == '/settings' %}active{% endif %}" title="Settings"><i class="fa fa-gear"></i></a>
+    </nav>
     <a class="btn" href="/new">+ New note</a>
   </div>
 </header>
@@ -145,5 +202,87 @@
 {% endwith %}
 {% block content %}{% endblock %}
 </main>
+
+<div class="overlay" id="palette" role="dialog" aria-label="Search and commands">
+  <div class="palette">
+    <input type="text" id="palette-input" placeholder="Search notes and PDFs, or type a command…" autocomplete="off">
+    <div class="palette-list" id="palette-list"></div>
+    <div class="palette-foot"><span><span class="kbd">↑↓</span> move</span><span><span class="kbd">↵</span> open</span><span><span class="kbd">esc</span> close</span></div>
+  </div>
+</div>
+<div class="drop-zone-overlay" id="drop-overlay">Drop PDFs or text files to import them</div>
+<script>
+(() => {
+  const overlay = document.getElementById('palette'), input = document.getElementById('palette-input'), list = document.getElementById('palette-list');
+  const ACTIONS = [
+    {title:'New note', url:'/new', icon:'fa-plus'}, {title:'Ask your notes', url:'/ask', icon:'fa-comments'},
+    {title:'Study due cards', url:'/study/review', icon:'fa-graduation-cap'}, {title:'Import PDFs', url:'/import', icon:'fa-file-import'},
+    {title:'Graph', url:'/graph', icon:'fa-share-alt'}, {title:'Trash', url:'/trash', icon:'fa-trash'}, {title:'Settings', url:'/settings', icon:'fa-gear'},
+  ];
+  let items = [], sel = 0, timer = null, seq = 0;
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  function render(notes, q) {
+    const acts = ACTIONS.filter(a => !q || a.title.toLowerCase().includes(q.toLowerCase()));
+    items = [];
+    let html = '';
+    if (q) {
+      items.push({url:'/?q=' + encodeURIComponent(q)}); html += `<div class="palette-item" data-i="0"><i class="fa fa-search"></i> Search for “${esc(q)}”</div>`;
+      items.push({url:'/ask?q=' + encodeURIComponent(q)}); html += `<div class="palette-item" data-i="1"><i class="fa fa-comments"></i> Ask: “${esc(q)}”</div>`;
+    }
+    if (notes.length) {
+      html += '<div class="palette-section">' + (q ? 'Notes' : 'Recent') + '</div>';
+      notes.forEach(n => { items.push(n); html += `<div class="palette-item" data-i="${items.length-1}"><i class="fa ${n.kind === 'pdf' ? 'fa-file-pdf' : 'fa-file-lines'}"></i> ${esc(n.title)} <span class="hint">${esc(n.hint || '')}</span></div>`; });
+    }
+    if (acts.length) {
+      html += '<div class="palette-section">Go to</div>';
+      acts.forEach(a => { items.push(a); html += `<div class="palette-item" data-i="${items.length-1}"><i class="fa ${a.icon}"></i> ${esc(a.title)}</div>`; });
+    }
+    list.innerHTML = html || '<div class="palette-section">Nothing found</div>';
+    sel = 0; highlight();
+  }
+  function highlight() { list.querySelectorAll('.palette-item').forEach(el => el.classList.toggle('sel', +el.dataset.i === sel)); const s = list.querySelector('.sel'); if (s) s.scrollIntoView({block:'nearest'}); }
+  async function query() {
+    const q = input.value.trim(), my = ++seq;
+    try { const r = await fetch('/api/palette?q=' + encodeURIComponent(q)); const notes = await r.json(); if (my === seq) render(notes, q); }
+    catch (_) { if (my === seq) render([], q); }
+  }
+  function open() { overlay.classList.add('open'); input.value = ''; query(); setTimeout(() => input.focus(), 0); }
+  function close() { overlay.classList.remove('open'); }
+  window.openPalette = open;
+  document.getElementById('palette-open').addEventListener('click', open);
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); overlay.classList.contains('open') ? close() : open(); }
+    else if (e.key === 'Escape' && overlay.classList.contains('open')) close();
+  });
+  overlay.addEventListener('mousedown', e => { if (e.target === overlay) close(); });
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(query, 140); });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(items.length - 1, sel + 1); highlight(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); highlight(); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (items[sel]) location.href = items[sel].url; }
+  });
+  list.addEventListener('click', e => { const el = e.target.closest('.palette-item'); if (el && items[+el.dataset.i]) location.href = items[+el.dataset.i].url; });
+
+  // Drop files anywhere to import them (the editor keeps its own paste/drop).
+  const drop = document.getElementById('drop-overlay');
+  let depth = 0;
+  const hasFiles = e => Array.from(e.dataTransfer?.types || []).includes('Files');
+  window.addEventListener('dragenter', e => { if (!hasFiles(e) || document.getElementById('editor')) return; depth++; drop.classList.add('open'); });
+  window.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) drop.classList.remove('open'); });
+  window.addEventListener('dragover', e => { if (hasFiles(e) && !document.getElementById('editor')) e.preventDefault(); });
+  window.addEventListener('drop', async e => {
+    if (!hasFiles(e) || document.getElementById('editor')) return;
+    e.preventDefault(); depth = 0; drop.textContent = 'Importing…';
+    const fd = new FormData(); Array.from(e.dataTransfer.files).forEach(f => fd.append('files', f));
+    try {
+      const r = await fetch('/import?format=json', {method:'POST', body:fd, headers:{Accept:'application/json'}});
+      const data = await r.json();
+      if (data.errors && data.errors.length) alert(data.errors.join('\n'));
+      if (data.notes && data.notes.length === 1) { location.href = data.notes[0].url; return; }
+      location.reload();
+    } catch (_) { alert('Import failed.'); drop.classList.remove('open'); drop.textContent = 'Drop PDFs or text files to import them'; }
+  });
+})();
+</script>
 </body>
 </html>

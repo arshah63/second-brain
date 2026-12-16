@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Settings — Second Brain{% endblock %}
+{% block content %}
+<div style="max-width:780px;margin:0 auto;">
+  <h2 style="margin-top:0"><i class="fa fa-gear"></i> Settings</h2>
+  <form method="post" class="card">
+    <h3>AI model for “Ask” and AI flashcards</h3>
+    <p class="muted" style="margin-top:0">Search, related notes and the graph always run locally. This only chooses who writes answers.
+      Currently answering: <b>{% if provider == 'anthropic' %}Claude{% elif provider == 'ollama' %}Ollama (local){% else %}nobody — passages only{% endif %}</b>.</p>
+    <div class="settings-grid">
+      <label for="ai_provider">Use</label>
+      <select name="ai_provider" id="ai_provider" style="margin:0">
+        <option value="auto" {% if cfg.ai_provider == 'auto' %}selected{% endif %}>Automatic — Claude if a key is set, else Ollama if running</option>
+        <option value="anthropic" {% if cfg.ai_provider == 'anthropic' %}selected{% endif %}>Claude (Anthropic API) — best answers, sends passages to Anthropic</option>
+        <option value="ollama" {% if cfg.ai_provider == 'ollama' %}selected{% endif %}>Ollama — runs on this computer, fully private</option>
+        <option value="off" {% if cfg.ai_provider == 'off' %}selected{% endif %}>Off — show matching passages only</option>
+      </select>
+    </div>
+
+    <h4 style="margin:1.3rem 0 .5rem">Claude</h4>
+    <div class="settings-grid">
+      <label for="key">API key</label>
+      <div>
+        {% if key_from_env %}<span class="muted">Using the ANTHROPIC_API_KEY environment variable ({{ masked_key }}).</span>
+        {% else %}
+          <input type="password" id="key" name="anthropic_api_key" placeholder="{{ masked_key or 'sk-ant-…' }}" autocomplete="off">
+          {% if masked_key %}<label style="display:flex;gap:.4rem;align-items:center;margin:.3rem 0 0;"><input type="checkbox" name="clear_key" value="1"> Remove the saved key</label>{% endif %}
+          <div class="muted" style="font-size:.78rem;margin-top:.3rem">Get one at console.anthropic.com. Stored only in ~/second-brain-data/settings.json, readable by your user account alone. Leave blank to keep the current key.</div>
+        {% endif %}
+      </div>
+      <label for="anthropic_model">Model</label>
+      <input type="text" id="anthropic_model" name="anthropic_model" value="{{ cfg.anthropic_model }}" style="margin:0">
+    </div>
+
+    <h4 style="margin:1.3rem 0 .5rem">Ollama (local)</h4>
+    <div class="settings-grid">
+      <label for="ollama_url">Address</label>
+      <input type="url" id="ollama_url" name="ollama_url" value="{{ cfg.ollama_url }}">
+      <label for="ollama_model">Model</label>
+      <input type="text" id="ollama_model" name="ollama_model" value="{{ cfg.ollama_model }}" style="margin:0">
+    </div>
+    <p class="muted" style="font-size:.8rem">Install from ollama.com, then run <code>ollama pull {{ cfg.ollama_model }}</code>. Needs roughly 8 GB of free memory.</p>
+
+    <div style="display:flex;gap:.5rem;align-items:center;margin-top:1rem">
+      <button class="btn" type="submit">Save settings</button>
+      <button class="btn btn-secondary" type="button" id="test">Test connection</button>
+      <span class="muted" id="test-result" style="font-size:.85rem"></span>
+    </div>
+  </form>
+
+  <div class="card">
+    <h3>Open Second Brain like an app (macOS)</h3>
+    <p style="margin-top:0">Run this once in Terminal. It adds <b>Second Brain</b> to your Applications folder and starts the server automatically when you log in, so you never need Terminal again:</p>
+    <pre style="background:#f1f3f6;padding:.7rem .9rem;border-radius:8px">brain install-app</pre>
+    <p class="muted" style="margin-bottom:0">Undo it any time with <code>brain uninstall-app</code>. Your notes are never touched.</p>
+  </div>
+</div>
+<script>
+document.getElementById('test').addEventListener('click', async () => {
+  const out = document.getElementById('test-result'); out.textContent = 'Testing…';
+  try { const d = await (await fetch('/api/settings/test', { method:'POST' })).json(); out.textContent = d.message; out.style.color = d.ok ? '#2e8b57' : '#b5482a'; }
+  catch (_) { out.textContent = 'Test failed.'; }
+});
+</script>
+{% endblock %}

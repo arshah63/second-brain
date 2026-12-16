@@ -130,10 +130,10 @@ async function loadGraph() {
   const node = nodeLayer.selectAll('g').data(data.nodes, d => d.path).join(enter => {
     const g = enter.append('g').attr('class', 'graph-node').style('cursor', 'pointer');
     g.append('circle')
-      .attr('r', d => d.pending ? 6 : 8)
+      .attr('r', d => d.pending ? 6 : (d.kind === 'pdf' ? 10 : 8))
       .attr('fill', d => d.pending ? '#c3c9d4' : colorFor(d.folder))
-      .attr('stroke', '#fff')
-      .attr('stroke-width', 1.5);
+      .attr('stroke', d => d.kind === 'pdf' ? '#20242b' : '#fff')
+      .attr('stroke-width', d => d.kind === 'pdf' ? 2.5 : 1.5);
     g.append('text')
       .attr('text-anchor', 'middle')
       .attr('dy', -13)
@@ -142,7 +142,7 @@ async function loadGraph() {
       .attr('paint-order', 'stroke')
       .attr('stroke', '#fbfcfe')
       .attr('stroke-width', 3)
-      .text(d => d.title.length > 24 ? d.title.slice(0, 23) + '…' : d.title);
+      .text(d => (d.kind === 'pdf' ? '📄 ' : '') + (d.title.length > 24 ? d.title.slice(0, 23) + '…' : d.title));
     g.append('title').text(d => d.folder ? `${d.title} — 📁 ${d.folder}` : d.title);
     return g;
   });

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Import — Second Brain{% endblock %}
+{% block content %}
+<div class="card" style="max-width:760px;margin:0 auto;">
+  <h2><i class="fa fa-file-import"></i> Import files</h2>
+  <p class="muted">PDFs (papers, lecture slides, textbooks), Markdown and text files. Each file becomes a note you can search, connect and ask questions about. Scanned PDFs are read with OCR when Tesseract is installed. You can also drop files onto any page.</p>
+  <form method="post" enctype="multipart/form-data" id="import-form">
+    <label for="files">Files</label>
+    <div id="dropzone" style="border:2px dashed var(--border);border-radius:10px;padding:2rem;text-align:center;margin-bottom:1rem;background:#fbfcfe;cursor:pointer;">
+      <i class="fa fa-file-pdf" style="font-size:1.8rem;color:#b5482a"></i>
+      <p style="margin:.5rem 0 0">Drag files here or <u>choose files</u></p>
+      <p class="muted" id="chosen" style="margin:.4rem 0 0;font-size:.85rem"></p>
+      <input type="file" id="files" name="files" accept=".pdf,.md,.markdown,.txt" multiple hidden>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:.8rem;">
+      <div><label>Folder</label>
+        <select name="folder"><option value="">No folder</option>{% for f in folders %}<option value="{{ f }}">📁 {{ f }}</option>{% endfor %}</select></div>
+      <div><label>Tags (comma-separated)</label><input type="text" name="tags" placeholder="e.g. NANO 247, papers"></div>
+    </div>
+    <button class="btn" type="submit" id="import-btn">Import</button>
+    <span class="muted" id="busy" hidden style="margin-left:.6rem">Uploading… large PDFs take a moment, then index in the background.</span>
+  </form>
+</div>
+<script>
+const dz = document.getElementById('dropzone'), input = document.getElementById('files'), chosen = document.getElementById('chosen');
+function show() { chosen.textContent = Array.from(input.files).map(f => f.name).join(', '); }
+dz.addEventListener('click', () => input.click());
+input.addEventListener('change', show);
+dz.addEventListener('dragover', e => { e.preventDefault(); e.stopPropagation(); dz.style.borderColor = 'var(--accent)'; });
+dz.addEventListener('dragleave', () => { dz.style.borderColor = ''; });
+dz.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); dz.style.borderColor = ''; input.files = e.dataTransfer.files; show(); });
+document.getElementById('import-form').addEventListener('submit', e => {
+  if (!input.files.length) { e.preventDefault(); chosen.textContent = 'Choose at least one file first.'; return; }
+  document.getElementById('import-btn').disabled = true; document.getElementById('busy').hidden = false;
+});
+</script>
+{% endblock %}

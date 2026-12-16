@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Study — Second Brain{% endblock %}
+{% block content %}
+<div style="max-width:820px;margin:0 auto;">
+  <h2 style="margin-top:0"><i class="fa fa-graduation-cap"></i> Study</h2>
+  {% if decks %}
+    <div class="card" style="display:flex;align-items:center;gap:1rem">
+      <div style="flex:1"><b style="font-size:1.4rem">{{ cards_due }}</b> card{{ '' if cards_due == 1 else 's' }} due today</div>
+      {% if cards_due %}<a class="btn" href="/study/review">Review all</a>{% endif %}
+    </div>
+    {% for d in decks %}
+    <div class="card" style="display:flex;align-items:center;gap:1rem;padding:.8rem 1.1rem">
+      <div style="flex:1"><b>📁 {{ d.name }}</b> <span class="muted">· {{ d.total }} card{{ '' if d.total == 1 else 's' }}</span></div>
+      <span class="{% if d.due %}badge{% else %}muted{% endif %}">{{ d.due }} due</span>
+      {% if d.due %}<a class="btn btn-secondary" href="/study/review?deck={{ d.folder|urlencode }}">Review</a>{% endif %}
+    </div>
+    {% endfor %}
+  {% else %}
+    <div class="empty-state">
+      <p><b>No flashcards yet.</b></p>
+      <p>Open any note and click <b>Flashcards</b>. Second Brain suggests cards from its definitions, bold terms and equations; you keep the ones you want.<br>Cards you know come back less often; cards you miss come back the same day.</p>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

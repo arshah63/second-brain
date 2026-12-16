@@ -1,0 +1,221 @@
+{% extends "base.html" %}
+{% block title %}{{ note.title }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="/static/pdfjs/text_layer.css">
+<style>
+  main { max-width:1440px; }
+  .pdf-layout { display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:1.2rem; }
+  .pdf-bar { position:sticky; top:62px; z-index:12; display:flex; gap:.5rem; align-items:center; background:rgba(247,248,251,.96); backdrop-filter:blur(8px); padding:.5rem 0 .6rem; }
+  .pdf-bar h1 { font-size:1.05rem; margin:0; flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pdf-bar input[type=number] { width:4.2rem; margin:0; padding:.35rem .4rem; border:1px solid var(--border); border-radius:6px; }
+  .pdf-bar .tool-btn { border:1px solid var(--border); background:white; }
+  #pages { display:flex; flex-direction:column; align-items:center; gap:14px; padding-bottom:3rem; }
+  .pdf-page { position:relative; background:white; box-shadow:0 1px 4px rgba(20,30,60,.12); }
+  .pdf-page canvas { display:block; }
+  .pdf-page.flash { box-shadow:0 0 0 3px var(--accent); transition:box-shadow .3s; }
+  .page-label { position:absolute; right:-2.4rem; top:0; font-size:.72rem; color:var(--muted); }
+  .pdf-side { position:sticky; top:76px; align-self:start; max-height:calc(100vh - 96px); overflow:auto; }
+  .pdf-side .card { padding:.9rem 1rem; }
+  .pdf-side h4 { margin:0 0 .5rem; font-size:.85rem; color:var(--accent); }
+  .kv { font-size:.85rem; margin:.2rem 0; } .kv b { color:var(--muted); font-weight:500; }
+  .progress { height:6px; background:#e8ebf2; border-radius:3px; overflow:hidden; margin-top:.4rem; }
+  .progress > div { height:100%; background:var(--accent); width:0; transition:width .4s; }
+  .sel-pop { position:absolute; z-index:40; display:none; gap:.3rem; background:#20242b; padding:.3rem; border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,.25); }
+  .sel-pop button { background:transparent; color:white; border:0; padding:.35rem .6rem; border-radius:5px; cursor:pointer; font-size:.82rem; }
+  .sel-pop button:hover { background:#3a4150; }
+  .note-body { font-size:.88rem; line-height:1.55; }
+  .note-body blockquote { margin:.4rem 0; padding:.3rem .55rem; border-left:3px solid #c9d8ff; background:#f7f9ff; border-radius:4px; }
+  .toast { position:fixed; bottom:1.2rem; left:50%; transform:translateX(-50%); background:#20242b; color:white; padding:.55rem 1rem; border-radius:8px; font-size:.88rem; display:none; z-index:130; }
+  @media (max-width:1000px) { .pdf-layout { grid-template-columns:1fr; } .pdf-side { position:static; max-height:none; } .page-label { display:none; } }
+</style>
+{% endblock %}
+{% block content %}
+<div class="pdf-layout">
+  <section>
+    <div class="pdf-bar">
+      <h1 title="{{ note.title }}"><i class="fa fa-file-pdf" style="color:#b5482a"></i> {{ note.title }}</h1>
+      <button class="tool-btn" id="prev" title="Previous page">‹</button>
+      <input type="number" id="page-input" min="1" value="1" aria-label="Page"> <span class="muted" id="page-count">/ {{ note.pages or '…' }}</span>
+      <button class="tool-btn" id="next" title="Next page">›</button>
+      <button class="tool-btn" id="zoom-out" title="Zoom out">−</button>
+      <button class="tool-btn" id="zoom-in" title="Zoom in">+</button>
+      <a class="btn btn-secondary" href="/files/{{ note.source_file|urlencode }}" target="_blank" rel="noopener" title="Open the original file"><i class="fa fa-up-right-from-square"></i></a>
+    </div>
+    <div id="pages"><p class="muted" id="loading">Loading PDF…</p></div>
+    <div class="sel-pop" id="sel-pop">
+      <button type="button" id="sel-save"><i class="fa fa-highlighter"></i> Save highlight</button>
+      <button type="button" id="sel-note">New note</button>
+      <button type="button" id="sel-ask">Ask about this</button>
+    </div>
+  </section>
+
+  <aside class="pdf-side">
+    <div class="card">
+      <h4>Details</h4>
+      {% if note.authors %}<div class="kv"><b>Authors</b> {{ note.authors }}</div>{% endif %}
+      {% if note.doi %}<div class="kv"><b>DOI</b> <a href="https://doi.org/{{ note.doi }}" target="_blank" rel="noopener">{{ note.doi }}</a></div>{% endif %}
+      <div class="kv"><b>Pages</b> {{ note.pages or '?' }}{% if note.folder %} · 📁 {{ note.folder }}{% endif %}</div>
+      {% if note.tags %}<div class="kv">{% for t in note.tags %}<span class="tag" style="margin-left:0;margin-right:.3rem">{{ t }}</span>{% endfor %}</div>{% endif %}
+      <div class="kv" id="index-line"><b>Search index</b> <span id="index-text">{{ index_state.status }}</span></div>
+      <div class="progress" id="index-progress" {% if index_state.status == 'ready' %}hidden{% endif %}><div></div></div>
+      <div style="display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.8rem;">
+        <a class="btn" href="/ask?scope={{ note.id|urlencode }}"><i class="fa fa-comments"></i> Ask this PDF</a>
+        <a class="btn btn-secondary" href="/note/{{ note.id }}?edit=1">Edit notes</a>
+        <a class="btn btn-secondary" href="/study/note/{{ note.id }}"><i class="fa fa-graduation-cap"></i></a>
+      </div>
+    </div>
+    <div class="card">
+      <h4>Your notes &amp; highlights</h4>
+      <div class="note-body" id="note-body">{% if note.html.strip() %}{{ note.html|safe }}{% else %}<span class="muted">Select text in the PDF and choose “Save highlight”, or <a href="/note/{{ note.id }}?edit=1">write notes</a>.</span>{% endif %}</div>
+    </div>
+    {% if related %}
+    <div class="card">
+      <h4>Related notes</h4>
+      {% for r in related %}<div class="related-item"><a href="/note/{{ r.id }}">{{ r.title }}</a> <span class="similarity">— {{ "%.0f"|format(r.similarity * 100) }}%</span></div>{% endfor %}
+    </div>
+    {% endif %}
+    {% if backlinks %}
+    <div class="card">
+      <h4>Linked from</h4>
+      {% for b in backlinks %}<div class="related-item"><a href="/note/{{ b.id }}">{{ b.title }}</a></div>{% endfor %}
+    </div>
+    {% endif %}
+    <form method="post" action="/note/{{ note.id }}/delete" onsubmit="return confirm('Move this PDF and its notes to the trash? You can restore it later.')">
+      <button class="btn btn-secondary" type="submit" style="width:100%"><i class="fa fa-trash"></i> Move to trash</button>
+    </form>
+  </aside>
+</div>
+<div class="toast" id="toast"></div>
+
+<script type="module">
+import * as pdfjsLib from '/static/pdfjs/pdf.min.mjs';
+pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/pdfjs/pdf.worker.min.mjs';
+
+const NOTE_ID = {{ note.id|tojson }};
+const FILE_URL = '/files/' + encodeURIComponent({{ note.source_file|tojson }});
+const START_PAGE = parseInt({{ start_page|tojson }}, 10) || 1;
+const pagesEl = document.getElementById('pages');
+const pageInput = document.getElementById('page-input');
+let pdf = null, scale = 1.25, pageEls = [], rendered = new Map(), observer = null;
+
+function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 2600); }
+
+async function renderPage(num) {
+  if (rendered.get(num) === scale) return;
+  rendered.set(num, scale);
+  const page = await pdf.getPage(num);
+  const viewport = page.getViewport({ scale });
+  const holder = pageEls[num - 1];
+  holder.innerHTML = '';
+  holder.style.width = viewport.width + 'px'; holder.style.height = viewport.height + 'px';
+  holder.style.setProperty('--scale-factor', viewport.scale);
+  const ratio = window.devicePixelRatio || 1;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.floor(viewport.width * ratio); canvas.height = Math.floor(viewport.height * ratio);
+  canvas.style.width = viewport.width + 'px'; canvas.style.height = viewport.height + 'px';
+  holder.appendChild(canvas);
+  const label = document.createElement('span'); label.className = 'page-label'; label.textContent = num; holder.appendChild(label);
+  await page.render({ canvasContext: canvas.getContext('2d'), viewport, transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : null }).promise;
+  const textDiv = document.createElement('div'); textDiv.className = 'textLayer'; holder.appendChild(textDiv);
+  await new pdfjsLib.TextLayer({ textContentSource: page.streamTextContent(), container: textDiv, viewport }).render();
+}
+
+async function layout() {
+  const first = await pdf.getPage(1);
+  const vp = first.getViewport({ scale });
+  rendered.clear();
+  if (observer) observer.disconnect();
+  observer = new IntersectionObserver(entries => entries.forEach(en => {
+    if (en.isIntersecting) renderPage(+en.target.dataset.page);
+  }), { rootMargin: '600px 0px' });
+  pageEls.forEach(el => { el.style.width = vp.width + 'px'; el.style.height = vp.height + 'px'; el.innerHTML = ''; observer.observe(el); });
+}
+
+function currentPage() {
+  const mid = window.innerHeight / 2;
+  let best = 1;
+  for (const el of pageEls) { const r = el.getBoundingClientRect(); if (r.top <= mid) best = +el.dataset.page; else break; }
+  return best;
+}
+function goTo(num, flash) {
+  num = Math.max(1, Math.min(pdf.numPages, num));
+  const el = pageEls[num - 1];
+  window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 120, behavior: flash ? 'auto' : 'smooth' });
+  pageInput.value = num;
+  if (flash) { el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1800); }
+}
+
+try {
+  pdf = await pdfjsLib.getDocument(FILE_URL).promise;
+  document.getElementById('loading').remove();
+  document.getElementById('page-count').textContent = '/ ' + pdf.numPages;
+  pageInput.max = pdf.numPages;
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const el = document.createElement('div'); el.className = 'pdf-page'; el.dataset.page = i; pagesEl.appendChild(el); pageEls.push(el);
+  }
+  await layout();
+  if (START_PAGE > 1) setTimeout(() => goTo(START_PAGE, true), 50);
+} catch (e) {
+  document.getElementById('loading').textContent = 'This PDF could not be displayed (' + e.message + '). Use the open button to view the original.';
+}
+
+window.addEventListener('scroll', () => { if (pdf) pageInput.value = currentPage(); }, { passive: true });
+pageInput.addEventListener('change', () => goTo(parseInt(pageInput.value, 10) || 1));
+document.getElementById('prev').onclick = () => goTo(currentPage() - 1);
+document.getElementById('next').onclick = () => goTo(currentPage() + 1);
+async function zoom(f) { const p = currentPage(); scale = Math.max(0.5, Math.min(3, scale * f)); await layout(); goTo(p, false); }
+document.getElementById('zoom-in').onclick = () => zoom(1.2);
+document.getElementById('zoom-out').onclick = () => zoom(1 / 1.2);
+
+// Selection → save highlight / new note / ask
+const pop = document.getElementById('sel-pop');
+let selection = null;
+document.addEventListener('mouseup', () => setTimeout(() => {
+  const sel = window.getSelection();
+  const text = sel ? sel.toString().trim() : '';
+  const anchor = sel && sel.anchorNode && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement);
+  const pageEl = anchor && anchor.closest && anchor.closest('.pdf-page');
+  if (!text || !pageEl) { pop.style.display = 'none'; selection = null; return; }
+  selection = { text, page: +pageEl.dataset.page };
+  const rect = sel.getRangeAt(0).getBoundingClientRect();
+  pop.style.left = (rect.left + window.scrollX) + 'px'; pop.style.top = (rect.bottom + window.scrollY + 6) + 'px'; pop.style.display = 'flex';
+}, 0));
+pop.addEventListener('mousedown', e => e.preventDefault());
+document.getElementById('sel-save').onclick = async () => {
+  if (!selection) return;
+  const r = await fetch(`/api/pdf/${NOTE_ID.split('/').map(encodeURIComponent).join('/')}/highlight`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(selection) });
+  pop.style.display = 'none';
+  if (r.ok) {
+    toast('Highlight saved to your notes (p. ' + selection.page + ')');
+    const body = document.getElementById('note-body');
+    const q = document.createElement('blockquote'); q.textContent = selection.text + ' — p. ' + selection.page;
+    if (!body.querySelector('blockquote')) body.innerHTML = '<h3 style="font-size:.85rem;margin:.2rem 0">Highlights</h3>';
+    body.appendChild(q);
+  } else toast('Could not save the highlight');
+  window.getSelection().removeAllRanges();
+};
+document.getElementById('sel-note').onclick = () => {
+  if (!selection) return;
+  location.href = `/new?from=${encodeURIComponent(NOTE_ID)}&page=${selection.page}&quote=${encodeURIComponent(selection.text.slice(0, 3000))}`;
+};
+document.getElementById('sel-ask').onclick = () => {
+  if (!selection) return;
+  location.href = `/ask?scope=${encodeURIComponent(NOTE_ID)}&q=${encodeURIComponent('Explain: ' + selection.text.slice(0, 400))}`;
+};
+
+// Indexing progress for freshly imported PDFs.
+const idxText = document.getElementById('index-text'), idxBar = document.getElementById('index-progress');
+async function pollIndex() {
+  try {
+    const s = await (await fetch('/api/index-status/' + NOTE_ID.split('/').map(encodeURIComponent).join('/'))).json();
+    if (s.status === 'ready') { idxText.textContent = 'ready — searchable and connected'; idxBar.hidden = true; return; }
+    if (s.progress && s.progress.total) {
+      idxText.textContent = `reading passages ${s.progress.done} / ${s.progress.total}`;
+      idxBar.hidden = false; idxBar.firstElementChild.style.width = (100 * s.progress.done / s.progress.total) + '%';
+    } else { idxText.textContent = s.status === 'error' ? 'failed — run “brain reindex”' : 'queued…'; idxBar.hidden = s.status === 'error'; }
+    if (s.status !== 'error') setTimeout(pollIndex, 1500);
+  } catch (_) { setTimeout(pollIndex, 4000); }
+}
+if ({{ (index_state.status != 'ready')|tojson }}) pollIndex();
+</script>
+{% endblock %}

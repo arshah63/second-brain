@@ -6,6 +6,8 @@ from io import BytesIO
 from urllib.parse import quote_plus
 
 import markdown
+
+from brain.sanitize import clean_html
 from matplotlib.mathtext import math_to_image
 
 _MATH_RE = re.compile(r"(?<!\\)(\$\$\s*(.+?)\s*\$\$|(?<!\$)\$\s*([^$\n]+?)\s*\$)", re.DOTALL)
@@ -152,7 +154,9 @@ def render_markdown(text: str) -> str:
         placeholders[key] = _math_img(tex, is_block)
         return key
     protected = _MATH_RE.sub(replace_math, text)
-    html = markdown.markdown(protected, extensions=["extra", "sane_lists"], output_format="html5")
+    # Markdown passes raw HTML through, and Markdown notes can come from
+    # imported files — clean before the (trusted) math images go in.
+    html = clean_html(markdown.markdown(protected, extensions=["extra", "sane_lists"], output_format="html5"))
     for key, value in placeholders.items():
         html = html.replace(key, value)
     return html
@@ -180,14 +184,14 @@ def render_editor_math(html: str) -> str:
 
 def editor_html(text: str, content_format: str = "markdown", link_resolver=None) -> str:
     if content_format == "html":
-        return render_wiki_links(render_editor_math(text), link_resolver)
+        return render_wiki_links(render_editor_math(clean_html(text)), link_resolver)
     return render_wiki_links(
-        markdown.markdown(text, extensions=["extra", "sane_lists"], output_format="html5"),
+        clean_html(markdown.markdown(text, extensions=["extra", "sane_lists"], output_format="html5")),
         link_resolver,
     )
 
 
 def render_content(text: str, content_format: str = "markdown", link_resolver=None) -> str:
     if content_format == "html":
-        return render_wiki_links(_render_rich_math(text), link_resolver)
+        return render_wiki_links(_render_rich_math(clean_html(text)), link_resolver)
     return render_wiki_links(render_markdown(text), link_resolver)
