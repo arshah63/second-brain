@@ -1,0 +1,450 @@
+{% extends "base.html" %}
+{% block title %}{{ "Edit" if note else "New" }} note{% endblock %}
+{% block content %}
+<form method="post" id="note-form">
+  <label>Title</label>
+  <input type="text" name="title" value="{{ note.title if note else '' }}" placeholder="Note title" required autofocus>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:.8rem;">
+    <div>
+      <label>Folder</label>
+      <select name="folder">
+        <option value="">No folder</option>
+        {% for folder in folders %}<option value="{{ folder }}" {% if note and note.folder == folder %}selected{% endif %}>📁 {{ folder }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label>Tags (comma-separated)</label>
+      <input type="text" name="tags" value="{{ note.tags|join(', ') if note else '' }}" placeholder="e.g. thermodynamics, materials">
+    </div>
+  </div>
+
+  <label>Content</label>
+  <div class="editor-shell">
+    <div class="editor-toolbar" role="toolbar" aria-label="Formatting">
+      <button type="button" class="tool-btn" data-cmd="bold" title="Bold (⌘/Ctrl+B)"><b>B</b></button>
+      <button type="button" class="tool-btn" data-cmd="italic" title="Italic (⌘/Ctrl+I)"><i>I</i></button>
+      <button type="button" class="tool-btn" data-cmd="underline" title="Underline (⌘/Ctrl+U)"><u>U</u></button>
+      <div class="tool-sep"></div>
+      <button type="button" class="tool-btn" data-block="h2" title="Heading">H₂</button>
+      <button type="button" class="tool-btn" data-cmd="insertUnorderedList" title="Bulleted list (Enter for next bullet, Tab to nest)">•</button>
+      <button type="button" class="tool-btn" data-cmd="insertOrderedList" title="Numbered list">1.</button>
+      <button type="button" class="tool-btn" id="task-list" title="Checklist / to-do list">☐</button>
+      <button type="button" class="tool-btn" id="indent" title="Indent list item (Tab)">→</button>
+      <button type="button" class="tool-btn" id="outdent" title="Outdent list item (Shift+Tab)">←</button>
+      <div class="tool-sep"></div>
+      <button type="button" class="tool-btn" data-cmd="subscript" title="Subscript">X₂</button>
+      <button type="button" class="tool-btn" data-cmd="superscript" title="Superscript">X²</button>
+      <button type="button" class="tool-btn" id="equation-btn" title="Insert equation">∑</button>
+      <div class="tool-sep"></div>
+      <div class="color-control" title="Text color">
+        <button type="button" class="color-main tool-btn" id="color-main" aria-label="Choose text color"><span id="color-indicator">A</span></button>
+        <div class="color-palette" id="color-palette" role="group" aria-label="Text colors">
+          <button type="button" class="swatch" data-color="#20242b" style="--swatch:#20242b" aria-label="Black"></button>
+          <button type="button" class="swatch" data-color="#d64545" style="--swatch:#d64545" aria-label="Red"></button>
+          <button type="button" class="swatch" data-color="#e67e22" style="--swatch:#e67e22" aria-label="Orange"></button>
+          <button type="button" class="swatch" data-color="#d4a000" style="--swatch:#d4a000" aria-label="Yellow"></button>
+          <button type="button" class="swatch" data-color="#2e8b57" style="--swatch:#2e8b57" aria-label="Green"></button>
+          <button type="button" class="swatch" data-color="#3478c8" style="--swatch:#3478c8" aria-label="Blue"></button>
+          <button type="button" class="swatch" data-color="#7a4db3" style="--swatch:#7a4db3" aria-label="Purple"></button>
+          <label class="custom-color" title="Custom color"><input class="color-input" type="color" id="text-color" value="#20242b" aria-label="Custom text color">+</label>
+        </div>
+      </div>
+      <button type="button" class="tool-btn" id="clear-format" title="Clear inline formatting">Tx</button>
+    </div>
+    <div id="editor" contenteditable="true" spellcheck="true" data-placeholder="Start writing…
+Use Tab / Shift+Tab to nest bullets like Google Docs. Use ☐ for checklists.">{{ editor_html|safe if editor_html else '' }}</div>
+  </div>
+  <textarea id="content" name="content" hidden></textarea>
+
+  <div class="save-row">
+    <button type="submit" class="btn">Save note</button>
+    <a class="btn btn-secondary" href="{{ '/note/' + note.id if note else '/' }}">Cancel</a>
+    {% if note %}<a class="btn btn-danger" href="/note/{{ note.id }}/delete" onclick="return confirm('Delete this note? This cannot be undone.')">Delete</a>{% endif %}
+    {% if note %}<span class="save-status">Connections: {{ index_status|default('ready') }}</span>{% endif %}
+  </div>
+</form>
+
+{% if related %}
+<div class="related-box">
+  <h4>Related notes</h4>
+  {% for r in related %}<div class="related-item"><a href="/note/{{ r.id }}">{{ r.title }}</a> <span class="similarity">— {{ "%.0f"|format(r.similarity * 100) }}% related</span></div>{% endfor %}
+</div>
+{% endif %}
+
+<script>
+const editor = document.getElementById('editor');
+const form = document.getElementById('note-form');
+const contentField = document.getElementById('content');
+let savedRange = null;
+
+// Use CSS spans for inline formatting so color/bold/italic survive a round trip.
+try { document.execCommand('styleWithCSS', false, true); } catch (_) {}
+try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (_) {}
+
+function selectionInsideEditor() {
+  const sel = window.getSelection();
+  return !!(sel && sel.rangeCount && editor.contains(sel.anchorNode));
+}
+function rememberSelection() {
+  const sel = window.getSelection();
+  if (sel && sel.rangeCount && selectionInsideEditor()) savedRange = sel.getRangeAt(0).cloneRange();
+}
+function restoreSelection() {
+  if (!savedRange) return false;
+  try {
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(savedRange);
+    return true;
+  } catch (_) { return false; }
+}
+function focusEditor() { editor.focus(); }
+function exec(cmd, value=null) {
+  restoreSelection();
+  document.execCommand(cmd, false, value);
+  rememberSelection();
+  updateToolbarState();
+  markDirty();
+}
+
+function closestLI(node) {
+  if (!node) return null;
+  if (node.nodeType !== Node.ELEMENT_NODE) node = node.parentElement;
+  return node ? node.closest('li') : null;
+}
+function placeCaretAtEnd(el) {
+  const range = document.createRange();
+  range.selectNodeContents(el); range.collapse(false);
+  const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+  rememberSelection();
+}
+function currentLI() {
+  const sel = window.getSelection();
+  return sel && sel.rangeCount ? closestLI(sel.anchorNode) : null;
+}
+
+// True list indentation: move the current <li> into a nested list under the
+// previous sibling, just like Google Docs/Word, rather than using blockquote.
+function indentCurrentListItem() {
+  const li = currentLI();
+  if (!li || !li.parentElement || !/^(UL|OL)$/.test(li.parentElement.tagName)) return false;
+  const prev = li.previousElementSibling;
+  if (!prev || prev.tagName !== 'LI') return false;
+  const list = li.parentElement;
+  let nested = Array.from(prev.children).find(el => el.tagName === list.tagName && !el.classList.contains('task-list'));
+  if (!nested) {
+    nested = document.createElement(list.tagName.toLowerCase());
+    prev.appendChild(nested);
+  }
+  nested.appendChild(li);
+  rememberSelection();
+  updateToolbarState();
+  markDirty();
+  return true;
+}
+function outdentCurrentListItem() {
+  const li = currentLI();
+  if (!li || !li.parentElement || !/^(UL|OL)$/.test(li.parentElement.tagName)) return false;
+  const nestedList = li.parentElement;
+  const parentLI = nestedList.parentElement;
+  if (!parentLI || parentLI.tagName !== 'LI') return false;
+  const outerList = parentLI.parentElement;
+  if (!outerList || !/^(UL|OL)$/.test(outerList.tagName)) return false;
+  outerList.insertBefore(li, parentLI.nextSibling);
+  if (!nestedList.children.length) nestedList.remove();
+  rememberSelection();
+  updateToolbarState();
+  markDirty();
+  return true;
+}
+
+function makeTaskList() {
+  restoreSelection();
+  const li = currentLI();
+  if (li) {
+    const parent = li.parentElement;
+    if (parent && parent.classList.contains('task-list')) {
+      // Toggle the current checklist back to a normal bullet list.
+      parent.classList.remove('task-list');
+      parent.querySelectorAll(':scope > li > input.task-checkbox').forEach(cb => cb.remove());
+      parent.querySelectorAll(':scope > li').forEach(item => {
+        if (item.firstChild && item.firstChild.nodeType === Node.TEXT_NODE && !item.firstChild.textContent.trim()) item.firstChild.remove();
+      });
+      rememberSelection(); updateToolbarState(); markDirty(); return;
+    }
+    if (parent && /^(UL|OL)$/.test(parent.tagName)) {
+      parent.classList.add('task-list');
+      parent.querySelectorAll(':scope > li').forEach(item => addTaskCheckbox(item));
+      rememberSelection(); updateToolbarState(); markDirty(); return;
+    }
+  }
+
+  // No list yet: turn the current paragraph into a one-item checklist.
+  const range = window.getSelection()?.rangeCount ? window.getSelection().getRangeAt(0) : null;
+  if (!range) return;
+  let block = range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+    ? range.commonAncestorContainer.closest('p,div,h1,h2,h3,h4,h5,h6')
+    : range.commonAncestorContainer.parentElement?.closest('p,div,h1,h2,h3,h4,h5,h6');
+  if (!block || !editor.contains(block)) return;
+  const ul = document.createElement('ul'); ul.className = 'task-list';
+  const item = document.createElement('li');
+  while (block.firstChild) item.appendChild(block.firstChild);
+  addTaskCheckbox(item);
+  ul.appendChild(item); block.replaceWith(ul);
+  placeCaretAtEnd(item); updateToolbarState(); markDirty();
+}
+
+function addTaskCheckbox(item) {
+  if (!item.querySelector(':scope > input.task-checkbox')) {
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.className = 'task-checkbox';
+    item.insertBefore(cb, item.firstChild);
+    item.insertBefore(document.createTextNode(' '), cb.nextSibling);
+  }
+}
+
+function updateToolbarState() {
+  const commands = ['bold','italic','underline','subscript','superscript','insertUnorderedList','insertOrderedList'];
+  commands.forEach(cmd => {
+    const button = document.querySelector(`[data-cmd="${cmd}"]`);
+    if (!button) return;
+    let active = false;
+    try { active = document.queryCommandState(cmd); } catch (_) {}
+    button.classList.toggle('active', !!active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  const li = currentLI();
+  const taskBtn = document.getElementById('task-list');
+  const inTask = !!(li && li.parentElement && li.parentElement.classList.contains('task-list'));
+  taskBtn.classList.toggle('active', inTask);
+  taskBtn.setAttribute('aria-pressed', inTask ? 'true' : 'false');
+  const color = document.getElementById('text-color');
+  try {
+    const value = document.queryCommandValue('foreColor');
+    const hex = rgbToHex(value);
+    if (hex) { color.value = hex; colorIndicator.style.color = hex; }
+  } catch (_) {}
+}
+function rgbToHex(value) {
+  const m = String(value).match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+  if (!m) return String(value).match(/^#[0-9a-f]{6}$/i) ? value : null;
+  return '#' + [m[1],m[2],m[3]].map(n => Number(n).toString(16).padStart(2,'0')).join('');
+}
+
+function markDirty() { updateToolbarState(); }
+editor.addEventListener('keyup', () => { rememberSelection(); updateToolbarState(); });
+editor.addEventListener('mouseup', () => { rememberSelection(); updateToolbarState(); });
+editor.addEventListener('focus', () => { rememberSelection(); updateToolbarState(); });
+editor.addEventListener('input', () => { rememberSelection(); updateToolbarState(); });
+editor.addEventListener('click', e => {
+  if (e.target.matches('.task-checkbox')) { rememberSelection(); markDirty(); }
+});
+
+// Preserve rich clipboard content while keeping pasted formatting inside the
+// same document model. Plain-text paste remains plain text; HTML paste keeps
+// lists, bold, colors, links, etc.
+editor.addEventListener('paste', e => {
+  const html = e.clipboardData?.getData('text/html');
+  const text = e.clipboardData?.getData('text/plain');
+  if (!html) return;
+  e.preventDefault();
+  restoreSelection();
+  document.execCommand('insertHTML', false, html);
+  rememberSelection(); updateToolbarState(); markDirty();
+});
+
+editor.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault(); form.requestSubmit(); return;
+  }
+  if (e.key === 'Tab') {
+    const li = currentLI();
+    if (li) {
+      e.preventDefault();
+      if (e.shiftKey) outdentCurrentListItem(); else indentCurrentListItem();
+      return;
+    }
+  }
+  // Enter on a checklist creates another checked-list row. Empty checklist rows
+  // exit the list, matching the familiar docs/notion interaction.
+  if (e.key === 'Enter') {
+    const li = currentLI();
+    const taskList = li && li.parentElement && li.parentElement.classList.contains('task-list');
+    if (taskList) {
+      const text = Array.from(li.childNodes).filter(n => !(n.nodeType === 1 && n.matches('input'))).map(n => n.textContent).join('').trim();
+      if (!text) {
+        e.preventDefault();
+        const ul = li.parentElement;
+        li.remove();
+        if (!ul.children.length) { ul.remove(); document.execCommand('formatBlock', false, 'p'); }
+        markDirty();
+      } else {
+        e.preventDefault();
+        const newLI = document.createElement('li');
+        const cb = document.createElement('input'); cb.type = 'checkbox'; cb.className = 'task-checkbox';
+        newLI.append(cb, document.createTextNode(' '));
+        li.parentElement.insertBefore(newLI, li.nextSibling);
+        placeCaretAtEnd(newLI);
+        markDirty();
+      }
+    }
+  }
+});
+
+document.querySelectorAll('[data-cmd]').forEach(btn => btn.addEventListener('mousedown', e => {
+  e.preventDefault(); exec(btn.dataset.cmd); focusEditor();
+}));
+document.querySelectorAll('[data-block]').forEach(btn => btn.addEventListener('mousedown', e => {
+  e.preventDefault(); restoreSelection(); document.execCommand('formatBlock', false, btn.dataset.block); rememberSelection(); updateToolbarState(); markDirty(); focusEditor();
+}));
+document.getElementById('indent').addEventListener('mousedown', e => { e.preventDefault(); indentCurrentListItem(); focusEditor(); });
+document.getElementById('outdent').addEventListener('mousedown', e => { e.preventDefault(); outdentCurrentListItem(); focusEditor(); });
+document.getElementById('task-list').addEventListener('mousedown', e => { e.preventDefault(); makeTaskList(); focusEditor(); });
+const colorPalette = document.getElementById('color-palette');
+const colorMain = document.getElementById('color-main');
+const colorIndicator = document.getElementById('color-indicator');
+function setTextColor(color) {
+  restoreSelection();
+  exec('foreColor', color);
+  colorIndicator.style.color = color;
+  colorPalette.classList.remove('open');
+  focusEditor();
+}
+colorMain.addEventListener('mousedown', e => { e.preventDefault(); rememberSelection(); colorPalette.classList.toggle('open'); });
+document.querySelectorAll('.swatch').forEach(btn => btn.addEventListener('mousedown', e => { e.preventDefault(); setTextColor(btn.dataset.color); }));
+document.getElementById('text-color').addEventListener('mousedown', () => rememberSelection());
+document.getElementById('text-color').addEventListener('input', e => setTextColor(e.target.value));
+document.addEventListener('mousedown', e => { if (!e.target.closest('.color-control')) colorPalette.classList.remove('open'); });
+document.getElementById('clear-format').addEventListener('mousedown', e => { e.preventDefault(); exec('removeFormat'); focusEditor(); });
+
+document.getElementById('equation-btn').addEventListener('mousedown', e => {
+  e.preventDefault();
+  restoreSelection();
+  let latex = prompt('Enter LaTeX equation (example: \\frac{dU}{dt}=Q-W):');
+  if (latex === null || !latex.trim()) return;
+  latex = latex.trim();
+  // Accept both raw LaTeX (u = ql) and delimiter-wrapped input ($u = ql$ / $$u = ql$$).
+  // Store only the LaTeX expression because the renderer supplies the delimiters.
+  let delim = '$';
+  if (latex.startsWith('$$') && latex.endsWith('$$') && latex.length >= 4) {
+    delim = '$$';
+    latex = latex.slice(2, -2).trim();
+  } else if (latex.startsWith('\\[') && latex.endsWith('\\]')) {
+    delim = '$$';
+    latex = latex.slice(2, -2).trim();
+  } else if (latex.startsWith('$') && latex.endsWith('$') && latex.length >= 2) {
+    latex = latex.slice(1, -1).trim();
+  }
+  // A multi-line equation is a display equation even when the user did not
+  // explicitly provide display delimiters. This keeps long engineering
+  // equations readable instead of rendering them as an inline text-sized run.
+  if (latex.includes('\n')) delim = '$$';
+  if (!latex) return;
+  const safe = latex.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  const block = delim === '$$';
+  // Insert a placeholder immediately (so the UI responds instantly), then
+  // swap in the real rendered image once the server responds. Equations
+  // render locally via matplotlib — no CDN/JS math library involved.
+  const placeholderId = `math-pending-${Date.now()}`;
+  const placeholderHtml = `<span contenteditable="false" id="${placeholderId}" class="math-source ${block ? 'math-block' : 'math-inline'}" data-math-delim="${delim}" data-math="${safe}" title="LaTeX: ${safe}">Rendering…</span>&nbsp;`;
+  document.execCommand('insertHTML', false, placeholderHtml);
+  rememberSelection(); updateToolbarState(); markDirty(); focusEditor();
+
+  fetch('/api/render-math', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tex: latex, block }),
+  })
+    .then(r => r.json())
+    .then(data => {
+      const span = document.getElementById(placeholderId);
+      if (span && data.html) {
+        span.innerHTML = data.html;
+        span.removeAttribute('id');
+        markDirty();
+      }
+    })
+    .catch(() => {
+      // If rendering fails (e.g. server briefly unavailable), leave the raw
+      // LaTeX visible rather than losing what was typed.
+      const span = document.getElementById(placeholderId);
+      if (span) { span.textContent = safe; span.removeAttribute('id'); }
+    });
+});
+
+// Keep only the editor document. Do not serialize the toolbar or browser UI.
+// Convert LaTeX that the user types directly into the editor into the same
+// structured math spans used by the equation button. This means typing
+// $u = ql$ works naturally; the delimiters are syntax, not saved text.
+function convertTypedMath(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  const re = /(?<!\\)(\\\[\s*(.+?)\s*\\\]|\$\$\s*(.+?)\s*\$\$|(?<!\$)\$\s*([^$\n]+?)\s*\$)/gs;
+  nodes.forEach(node => {
+    const parent = node.parentElement;
+    if (!parent || parent.closest('.math-source') || /^(SCRIPT|STYLE|CODE|PRE)$/i.test(parent.tagName)) return;
+    const text = node.nodeValue || '';
+    re.lastIndex = 0;
+    if (!re.test(text)) return;
+    re.lastIndex = 0;
+    const frag = document.createDocumentFragment();
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+      const raw = m[0];
+      const block = raw.trimStart().startsWith('$$') || raw.trimStart().startsWith('\\[') || raw.includes('\n');
+      const tex = (raw.trimStart().startsWith('\\[') ? m[2] : (raw.trimStart().startsWith('$$') ? m[3] : m[4])).trim();
+      const span = document.createElement('span');
+      span.contentEditable = 'false';
+      span.className = `math-source ${block ? 'math-display' : 'math-inline'}`;
+      span.dataset.mathDelim = block ? '$$' : '$';
+      span.dataset.math = tex;
+      span.title = `LaTeX: ${tex}`;
+      span.textContent = tex;
+      frag.appendChild(span);
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+    node.parentNode.replaceChild(frag, node);
+  });
+}
+
+function cleanEditorHTML() {
+  const clone = editor.cloneNode(true);
+  convertTypedMath(clone);
+  clone.querySelectorAll('script,style,iframe,object,embed').forEach(n => n.remove());
+  clone.querySelectorAll('.math-source').forEach(n => n.setAttribute('contenteditable','false'));
+  // Preserve the inline formatting properties generated by the editor.
+  // The server applies the final CSS allow-list as well.
+  clone.querySelectorAll('[style]').forEach(n => {
+    const keep = {
+      color: n.style.color,
+      backgroundColor: n.style.backgroundColor,
+      fontWeight: n.style.fontWeight,
+      fontStyle: n.style.fontStyle,
+      textDecoration: n.style.textDecoration,
+      verticalAlign: n.style.verticalAlign,
+      fontSize: n.style.fontSize,
+      textAlign: n.style.textAlign
+    };
+    n.removeAttribute('style');
+    Object.entries(keep).forEach(([key, value]) => { if (value) n.style[key] = value; });
+  });
+  // Checkboxes are document content, not browser controls. Keep checked state.
+  clone.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+    if (cb.checked) cb.setAttribute('checked', 'checked');
+    else cb.removeAttribute('checked');
+  });
+  return clone.innerHTML.trim();
+}
+
+form.addEventListener('submit', () => {
+  convertTypedMath(editor);
+  contentField.value = cleanEditorHTML();
+});
+
+updateToolbarState();
+</script>
+{% endblock %}

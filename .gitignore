@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Local data and generated output (your notes are never in this folder by default)
+/brain.db
+/graph.html
+/second-brain-data/
+/notes/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

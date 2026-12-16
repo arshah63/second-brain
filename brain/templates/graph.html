@@ -1,0 +1,181 @@
+{% extends "base.html" %}
+{% block title %}Graph — Second Brain{% endblock %}
+{% block content %}
+<div class="graph-card">
+  <div class="graph-meta">
+    <strong>Knowledge graph</strong> · <span id="graph-status">Loading…</span>
+    <span class="graph-hint">Scroll to zoom · drag empty space to pan · drag a note to move it (it stays put) · click a note to open it</span>
+  </div>
+  <div id="graph-wrap">
+    <svg id="graph"></svg>
+  </div>
+</div>
+
+<script src="/static/d3.min.js"></script>
+<script>
+const wrap = document.getElementById('graph-wrap');
+const svg = d3.select('#graph');
+const status = document.getElementById('graph-status');
+
+const zoomLayer = svg.append('g').attr('class', 'zoom-layer');
+const linkLayer = zoomLayer.append('g').attr('class', 'links');
+const nodeLayer = zoomLayer.append('g').attr('class', 'nodes');
+
+const folderColor = d3.scaleOrdinal(d3.schemeTableau10);
+function colorFor(folder) { return folder ? folderColor(folder) : '#8a93a6'; }
+
+// Positions persist across refreshes, keyed by the note's stable path — so
+// the periodic auto-refresh (which re-fetches fresh node objects from the
+// server) never resets where you've dragged something to. A dragged node
+// stores fx/fy (pinned); an un-dragged node just remembers x/y as a
+// starting point so it doesn't jump when new notes are added elsewhere.
+const savedPositions = new Map(); // path -> {x, y, fx, fy}
+
+let simulation = null;
+let hasFitOnce = false;
+
+function sizeSvg() {
+  const w = wrap.clientWidth, h = Math.max(560, window.innerHeight - 260);
+  svg.attr('width', w).attr('height', h).attr('viewBox', [0, 0, w, h]);
+  return { w, h };
+}
+
+const zoom = d3.zoom()
+  .scaleExtent([0.15, 4])
+  .on('zoom', (event) => zoomLayer.attr('transform', event.transform));
+svg.call(zoom);
+
+// Collision radius scales with label length so titles have room to breathe
+// instead of stacking on top of each other.
+function collideRadius(d) {
+  return Math.min(85, 20 + (d.title ? d.title.length : 8) * 2.6);
+}
+
+function fitToView(nodes, w, h) {
+  if (!nodes.length) return;
+  const xs = nodes.map(n => n.x), ys = nodes.map(n => n.y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const pad = 140; // generous — leaves room for node labels extending past their center point
+  const bw = Math.max(1, maxX - minX + pad * 2), bh = Math.max(1, maxY - minY + pad * 2);
+  const scale = Math.max(0.12, Math.min(1.6, Math.min(w / bw, h / bh)));
+  const tx = w / 2 - scale * (minX + maxX) / 2;
+  const ty = h / 2 - scale * (minY + maxY) / 2;
+  svg.transition().duration(400).call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(scale));
+}
+
+async function loadGraph() {
+  let data;
+  try {
+    const res = await fetch('/api/graph?ts=' + Date.now(), { cache: 'no-store' });
+    data = await res.json();
+  } catch (e) {
+    status.textContent = 'Could not load graph';
+    return;
+  }
+
+  const { w, h } = sizeSvg();
+  status.textContent = `${data.total} notes · ${data.indexed} indexed · ${data.edges.length} connections`;
+
+  if (data.nodes.length < 2) {
+    linkLayer.selectAll('*').remove();
+    nodeLayer.selectAll('*').remove();
+    if (simulation) simulation.stop();
+    return;
+  }
+
+  // Restore any saved position (dragged-and-pinned, or just a prior
+  // simulated spot) so existing notes don't jump on refresh.
+  data.nodes.forEach(n => {
+    const saved = savedPositions.get(n.path);
+    if (saved) Object.assign(n, saved);
+  });
+
+  const nodeById = new Map(data.nodes.map(n => [n.id, n]));
+  const links = data.edges.map(e => ({ source: nodeById.get(e.source), target: nodeById.get(e.target), similarity: e.similarity }));
+
+  if (simulation) simulation.stop();
+  simulation = d3.forceSimulation(data.nodes)
+    .force('charge', d3.forceManyBody().strength(-420))
+    .force('link', d3.forceLink(links).id(d => d.id).distance(d => 200 - Math.min(110, (d.similarity - 0.35) * 220)).strength(0.55))
+    .force('center', d3.forceCenter(w / 2, h / 2))
+    .force('x', d3.forceX(w / 2).strength(0.035))
+    .force('y', d3.forceY(h / 2).strength(0.035))
+    .force('collide', d3.forceCollide(collideRadius).strength(0.9))
+    .alpha(1);
+
+  const link = linkLayer.selectAll('line').data(links).join('line')
+    .attr('stroke', '#9aa3b2')
+    .attr('stroke-width', 1.4)
+    .attr('opacity', d => Math.min(0.75, 0.12 + (d.similarity - 0.35) * 1.1));
+
+  const node = nodeLayer.selectAll('g').data(data.nodes, d => d.path).join(enter => {
+    const g = enter.append('g').attr('class', 'graph-node').style('cursor', 'pointer');
+    g.append('circle')
+      .attr('r', d => d.pending ? 6 : 8)
+      .attr('fill', d => d.pending ? '#c3c9d4' : colorFor(d.folder))
+      .attr('stroke', '#fff')
+      .attr('stroke-width', 1.5);
+    g.append('text')
+      .attr('text-anchor', 'middle')
+      .attr('dy', -13)
+      .attr('font-size', 11.5)
+      .attr('fill', '#3a4150')
+      .attr('paint-order', 'stroke')
+      .attr('stroke', '#fbfcfe')
+      .attr('stroke-width', 3)
+      .text(d => d.title.length > 24 ? d.title.slice(0, 23) + '…' : d.title);
+    g.append('title').text(d => d.folder ? `${d.title} — 📁 ${d.folder}` : d.title);
+    return g;
+  });
+
+  node.on('click', (event, d) => {
+    if (event.defaultPrevented) return; // suppress click right after a drag
+    window.location.href = '/note/' + d.path;
+  });
+
+  node.call(
+    d3.drag()
+      .on('start', (event, d) => {
+        if (!event.active) simulation.alphaTarget(0.25).restart();
+        d.fx = d.x; d.fy = d.y;
+      })
+      .on('drag', (event, d) => { d.fx = event.x; d.fy = event.y; })
+      .on('end', (event, d) => {
+        if (!event.active) simulation.alphaTarget(0);
+        // Deliberately keep fx/fy set: a dragged note stays exactly where
+        // you dropped it rather than springing back into the simulation.
+        savedPositions.set(d.path, { x: d.x, y: d.y, fx: d.fx, fy: d.fy });
+      })
+  );
+
+  simulation.on('tick', () => {
+    link
+      .attr('x1', d => d.source.x).attr('y1', d => d.source.y)
+      .attr('x2', d => d.target.x).attr('y2', d => d.target.y);
+    node.attr('transform', d => `translate(${d.x},${d.y})`);
+  });
+
+  // Remember settled positions for un-pinned nodes too, so a later refresh
+  // doesn't restart them from scratch and cause a visible jump.
+  simulation.on('end', () => {
+    data.nodes.forEach(n => {
+      if (!savedPositions.has(n.path)) savedPositions.set(n.path, { x: n.x, y: n.y });
+    });
+    if (!hasFitOnce) { fitToView(data.nodes, w, h); hasFitOnce = true; }
+  });
+
+  // Safety net: don't rely solely on the simulation's 'end' event to trigger
+  // the first auto-fit — a sparse/weakly-connected graph can decay below
+  // D3's alpha threshold before stray nodes finish settling, which would
+  // otherwise leave the initial view clipped or oddly framed.
+  if (!hasFitOnce) {
+    setTimeout(() => { if (!hasFitOnce) { fitToView(data.nodes, w, h); hasFitOnce = true; } }, 1500);
+  }
+}
+
+window.addEventListener('resize', () => { if (simulation) sizeSvg(); });
+loadGraph();
+setInterval(loadGraph, 6000);
+</script>
+{% endblock %}
