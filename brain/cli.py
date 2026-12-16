@@ -2,22 +2,13 @@ from pathlib import Path
 
 import click
 
-from brain import db, storage
-from brain.embeddings import embed
+from brain import db, indexer, storage
 
 
 @click.group()
 def cli():
     """Second Brain — a self-connecting personal knowledge base."""
     db.init_db()
-
-
-def _index_note(path, post) -> None:
-    """Embed a note's content and store/update it in the vector index."""
-    title = post.get("title", "")
-    text = f"{title}\n\n{post.content}"
-    vector = embed(text)
-    db.upsert_note(str(path), title, vector)
 
 
 def _print_related(path) -> None:
@@ -32,8 +23,9 @@ def _print_related(path) -> None:
 @cli.command()
 @click.option("--title", "-t", required=True, help="Note title.")
 @click.option("--tags", default="", help="Comma-separated tags.")
+@click.option("--folder", "-f", default=None, help="Folder to file the note in.")
 @click.option("--content", "-c", default=None, help="Note content (skip to open editor).")
-def add(title, tags, content):
+def add(title, tags, folder, content):
     """Add a new note."""
     tag_list = [t.strip() for t in tags.split(",") if t.strip()]
 
@@ -47,28 +39,37 @@ def add(title, tags, content):
             lines.append(line)
         content = "\n".join(lines)
 
-    path = storage.create_note(title, content, tag_list, content_format="markdown")
+    path = storage.create_note(title, content, tag_list, folder=folder, content_format="markdown")
     click.echo(f"✓ Saved note: {path}")
 
-    post = storage.read_note(path)
-    _index_note(path, post)
+    indexer.index_note_file(path)
     _print_related(path)
 
 
 @cli.command(name="list")
-def list_notes_cmd():
-    """List all notes."""
-    notes = storage.list_notes()
+@click.option("--limit", default=25, help="Notes per page.")
+@click.option("--page", default=1, help="Page number (1-based).")
+@click.option("--folder", default=None, help="Only notes in this folder.")
+def list_notes_cmd(limit, page, folder):
+    """List notes (newest first, paginated)."""
+    # Make sure the metadata cache is warm so listing never scans files.
+    indexer.sync_all()
+    page = max(1, page)
+    total = db.count_files(folder)
+    notes = db.list_files(folder=folder, limit=limit, offset=(page - 1) * limit)
     if not notes:
-        click.echo("No notes yet. Add one with `brain add -t \"Title\"`.")
+        if total == 0:
+            click.echo("No notes yet. Add one with `brain add -t \"Title\"`.")
+        else:
+            click.echo(f"No notes on page {page}.")
         return
-    for p in notes:
-        post = storage.read_note(p)
-        title = post.get("title", p.stem)
-        created = post.get("created", "?")
-        tags = post.get("tags", [])
-        tag_str = f" [{', '.join(tags)}]" if tags else ""
-        click.echo(f"{created}  {title}{tag_str}  ({p.name})")
+    for n in notes:
+        tag_str = f" [{', '.join(n['tags'])}]" if n["tags"] else ""
+        folder_str = f" 📁{n['folder']}" if n["folder"] else ""
+        click.echo(f"{n['updated'] or n['created']}  {n['title']}{tag_str}{folder_str}")
+    pages = max(1, (total + limit - 1) // limit)
+    if pages > 1:
+        click.echo(f"\nPage {page}/{pages} ({total} notes) — use --page N")
 
 
 @cli.command()
@@ -81,7 +82,7 @@ def show(query):
         return
     post = storage.read_note(path)
     click.echo(f"# {post.get('title')}")
-    click.echo(f"Created: {post.get('created')}  Tags: {', '.join(post.get('tags', []))}")
+    click.echo(f"Created: {post.get('created')}  Updated: {post.get('updated', '?')}  Tags: {', '.join(post.get('tags', []))}")
     click.echo("-" * 40)
     click.echo(post.content)
     _print_related(path)
@@ -89,38 +90,46 @@ def show(query):
 
 @cli.command()
 @click.argument("query")
-@click.option("--content", "-c", required=True, help="New content to append or replace.")
+@click.option("--content", "-c", default=None, help="New content to append or replace (omit to keep).")
 @click.option("--append/--replace", default=True, help="Append to or replace note content.")
-def edit(query, content, append):
+@click.option("--title", default=None, help="Rename the note.")
+@click.option("--tags", default=None, help="Replace tags (comma-separated).")
+def edit(query, content, append, title, tags):
     """Edit an existing note."""
     path = storage.find_note(query)
     if not path:
         click.echo(f"No note found matching '{query}'.")
         return
+    if content is None and title is None and tags is None:
+        click.echo("Nothing to change. Pass --content, --title, or --tags.")
+        return
     post = storage.read_note(path)
-    if append:
+    if content is None:
+        new_content = post.content
+    elif append:
         new_content = post.content + "\n\n" + content
     else:
         new_content = content
+    tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags is not None else None
     storage.update_note(
         path,
-        title=post.get("title", path.stem),
-        tags=post.get("tags", []),
+        title=title,
+        tags=tag_list,
         content=new_content,
         content_format=post.get("content_format", "markdown"),
     )
     click.echo(f"✓ Updated: {path}")
 
-    updated_post = storage.read_note(path)
-    _index_note(path, updated_post)
+    indexer.index_note_file(path)
     _print_related(path)
 
 
 @cli.command()
 @click.argument("query")
 @click.option("--yes", is_flag=True, help="Skip confirmation prompt.")
-def delete(query, yes):
-    """Delete a note."""
+@click.option("--permanent", is_flag=True, help="Delete permanently instead of moving to trash.")
+def delete(query, yes, permanent):
+    """Delete a note (moves to trash by default; restore with `brain restore`)."""
     path = storage.find_note(query)
     if not path:
         click.echo(f"No note found matching '{query}'.")
@@ -131,9 +140,98 @@ def delete(query, yes):
         if confirm.strip().lower() != "y":
             click.echo("Cancelled.")
             return
-    path.unlink()
+    if permanent:
+        path.unlink()
+        click.echo(f"✓ Permanently deleted: {path}")
+    else:
+        trash_id = storage.trash_note(path)
+        click.echo(f"✓ Moved to trash: {post.get('title')}  (restore with `brain restore \"{post.get('title')}\"`)")
     db.delete_note(str(path))
-    click.echo(f"✓ Deleted: {path}")
+
+
+@cli.command(name="trash")
+def trash_list_cmd():
+    """List trashed notes."""
+    items = storage.list_trash()
+    if not items:
+        click.echo("Trash is empty.")
+        return
+    for item in items:
+        click.echo(f"{item['trashed_at']}  {item['title']}  [id: {item['trash_id']}]")
+
+
+@cli.command()
+@click.argument("query")
+def restore(query):
+    """Restore a trashed note (match by title or trash id)."""
+    items = storage.list_trash()
+    ql = query.strip().lower()
+    match = next((i for i in items if i["trash_id"] == query.strip()), None)
+    if not match:
+        match = next((i for i in items if i["title"].lower() == ql), None)
+    if not match:
+        match = next((i for i in items if ql in i["title"].lower()), None)
+    if not match:
+        click.echo(f"Nothing in trash matching '{query}'.")
+        return
+    dest = storage.restore_note(match["trash_id"])
+    if not dest:
+        click.echo("Could not restore that note.")
+        return
+    indexer.index_note_file(dest)
+    click.echo(f"✓ Restored: {dest}")
+
+
+@cli.command(name="empty-trash")
+@click.option("--yes", is_flag=True, help="Skip confirmation prompt.")
+def empty_trash_cmd(yes):
+    """Permanently delete everything in the trash."""
+    if not yes:
+        confirm = input("Permanently delete everything in the trash? [y/N]: ")
+        if confirm.strip().lower() != "y":
+            click.echo("Cancelled.")
+            return
+    n = storage.empty_trash()
+    click.echo(f"✓ Emptied trash ({n} note{'s' if n != 1 else ''}).")
+
+
+@cli.command()
+@click.argument("query")
+@click.option("--limit", default=10, help="Max results.")
+def search(query, limit):
+    """Full-text search over titles, tags, and note bodies."""
+    indexer.sync_all()
+    results = db.search_fts(query, limit=limit)
+    if not results:
+        click.echo(f"No notes match '{query}'.")
+        return
+    for r in results:
+        click.echo(f"• {r['title']}  ({r['path']})")
+
+
+@cli.command(name="links")
+@click.argument("query")
+def links_cmd(query):
+    """Show a note's outgoing [[wiki-links]] and backlinks."""
+    path = storage.find_note(query)
+    if not path:
+        click.echo(f"No note found matching '{query}'.")
+        return
+    key = str(path)
+    outgoing = db.get_outgoing_links(key)
+    backlinks = db.get_backlinks(key)
+    post = storage.read_note(path)
+    click.echo(f"Links for '{post.get('title')}':")
+    if outgoing:
+        click.echo("  Links to:")
+        for _p, t in outgoing:
+            click.echo(f"    • {t}")
+    if backlinks:
+        click.echo("  Linked from:")
+        for _p, t in backlinks:
+            click.echo(f"    • {t}")
+    if not outgoing and not backlinks:
+        click.echo("  (no links yet — add [[Note Title]] in the note body)")
 
 
 @cli.command()
@@ -159,17 +257,18 @@ def related(query, top, min_similarity):
 
 
 @cli.command()
-def reindex():
-    """Re-embed every note and rebuild the vector index from scratch."""
+@click.option("--full", is_flag=True, help="Re-embed every note from scratch.")
+def reindex(full):
+    """Index new/changed notes (incremental by default)."""
     notes = storage.list_notes()
     if not notes:
         click.echo("No notes to index.")
         return
-    with click.progressbar(notes, label="Indexing notes") as bar:
-        for path in bar:
-            post = storage.read_note(path)
-            _index_note(path, post)
-    click.echo(f"✓ Indexed {len(notes)} notes.")
+    stats = indexer.sync_all(full=full)
+    click.echo(
+        f"✓ Indexed {stats['indexed']} note{'s' if stats['indexed'] != 1 else ''} "
+        f"({stats['skipped']} unchanged skipped, {stats['pruned']} removed)."
+    )
 
 
 @cli.command()
@@ -210,6 +309,7 @@ def graph(min_similarity):
         click.echo("Need at least 2 notes to build a graph.")
         return
 
+    indexer.sync_all()
     path = generate_graph(min_similarity=min_similarity)
     click.echo(f"✓ Graph written to {path.resolve()}")
     click.echo("Open it in your browser to view it.")

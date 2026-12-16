@@ -3,7 +3,7 @@
 {% block content %}
 <form method="post" id="note-form">
   <label>Title</label>
-  <input type="text" name="title" value="{{ note.title if note else '' }}" placeholder="Note title" required autofocus>
+  <input type="text" name="title" value="{{ note.title if note else prefill_title or '' }}" placeholder="Note title" required autofocus>
 
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:.8rem;">
     <div>
@@ -37,6 +37,39 @@
       <button type="button" class="tool-btn" data-cmd="superscript" title="Superscript">X²</button>
       <button type="button" class="tool-btn" id="equation-btn" title="Insert equation">∑</button>
       <div class="tool-sep"></div>
+      <div class="table-control">
+        <button type="button" class="tool-btn" id="table-insert" title="Insert table">▦</button>
+        <div class="table-picker" id="table-picker" role="group" aria-label="Table size">
+          <div class="table-grid" id="table-grid"></div>
+          <div class="table-size-label" id="table-size-label">1 × 1</div>
+        </div>
+      </div>
+      <div class="table-control" title="Cell fill color">
+        <button type="button" class="tool-btn table-tool" id="fill-main" aria-label="Cell fill color"><span id="fill-indicator"></span></button>
+        <div class="color-palette" id="fill-palette" role="group" aria-label="Fill colors">
+          <button type="button" class="fill-swatch fill-none" data-fill="" title="No fill" aria-label="No fill">✕</button>
+          <button type="button" class="fill-swatch" data-fill="#20242b" style="--swatch:#20242b" aria-label="Black"></button>
+          <button type="button" class="fill-swatch" data-fill="#d64545" style="--swatch:#d64545" aria-label="Red"></button>
+          <button type="button" class="fill-swatch" data-fill="#e67e22" style="--swatch:#e67e22" aria-label="Orange"></button>
+          <button type="button" class="fill-swatch" data-fill="#fff3bf" style="--swatch:#fff3bf" aria-label="Light yellow"></button>
+          <button type="button" class="fill-swatch" data-fill="#d4a000" style="--swatch:#d4a000" aria-label="Yellow"></button>
+          <button type="button" class="fill-swatch" data-fill="#2e8b57" style="--swatch:#2e8b57" aria-label="Green"></button>
+          <button type="button" class="fill-swatch" data-fill="#d3f9d8" style="--swatch:#d3f9d8" aria-label="Light green"></button>
+          <button type="button" class="fill-swatch" data-fill="#3478c8" style="--swatch:#3478c8" aria-label="Blue"></button>
+          <button type="button" class="fill-swatch" data-fill="#dbe4ff" style="--swatch:#dbe4ff" aria-label="Light blue"></button>
+          <button type="button" class="fill-swatch" data-fill="#7a4db3" style="--swatch:#7a4db3" aria-label="Purple"></button>
+          <button type="button" class="fill-swatch" data-fill="#e5dbff" style="--swatch:#e5dbff" aria-label="Light purple"></button>
+          <label class="custom-color" title="Custom fill color"><input class="color-input" type="color" id="fill-color" value="#fff3bf" aria-label="Custom fill color">+</label>
+        </div>
+      </div>
+      <button type="button" class="tool-btn table-tool" id="tbl-row-above" title="Insert row above">R↑</button>
+      <button type="button" class="tool-btn table-tool" id="tbl-row-below" title="Insert row below">R↓</button>
+      <button type="button" class="tool-btn table-tool" id="tbl-row-delete" title="Delete row">R×</button>
+      <button type="button" class="tool-btn table-tool" id="tbl-col-left" title="Insert column left">C←</button>
+      <button type="button" class="tool-btn table-tool" id="tbl-col-right" title="Insert column right">C→</button>
+      <button type="button" class="tool-btn table-tool" id="tbl-col-delete" title="Delete column">C×</button>
+      <button type="button" class="tool-btn table-tool" id="tbl-delete" title="Delete table">T×</button>
+      <div class="tool-sep"></div>
       <div class="color-control" title="Text color">
         <button type="button" class="color-main tool-btn" id="color-main" aria-label="Choose text color"><span id="color-indicator">A</span></button>
         <div class="color-palette" id="color-palette" role="group" aria-label="Text colors">
@@ -60,15 +93,31 @@ Use Tab / Shift+Tab to nest bullets like Google Docs. Use ☐ for checklists.">{
   <div class="save-row">
     <button type="submit" class="btn">Save note</button>
     <a class="btn btn-secondary" href="{{ '/note/' + note.id if note else '/' }}">Cancel</a>
-    {% if note %}<a class="btn btn-danger" href="/note/{{ note.id }}/delete" onclick="return confirm('Delete this note? This cannot be undone.')">Delete</a>{% endif %}
+    {# The button belongs to #delete-form via the form= attribute: HTML forbids nesting forms, so a <form> here would be dropped and Delete would submit the save form instead. #}
+    {% if note %}<button type="submit" form="delete-form" class="btn btn-danger">Delete</button>{% endif %}
     {% if note %}<span class="save-status">Connections: {{ index_status|default('ready') }}</span>{% endif %}
   </div>
 </form>
+{% if note %}<form id="delete-form" method="post" action="/note/{{ note.id }}/delete" onsubmit="return confirm('Move this note to the trash? You can restore it later.')"></form>{% endif %}
 
 {% if related %}
 <div class="related-box">
   <h4>Related notes</h4>
   {% for r in related %}<div class="related-item"><a href="/note/{{ r.id }}">{{ r.title }}</a> <span class="similarity">— {{ "%.0f"|format(r.similarity * 100) }}% related</span></div>{% endfor %}
+</div>
+{% endif %}
+
+{% if backlinks %}
+<div class="related-box">
+  <h4>Linked to from</h4>
+  {% for b in backlinks %}<div class="related-item"><a href="/note/{{ b.id }}">{{ b.title }}</a></div>{% endfor %}
+</div>
+{% endif %}
+
+{% if outgoing %}
+<div class="related-box">
+  <h4>Links to</h4>
+  {% for o in outgoing %}<div class="related-item"><a href="/note/{{ o.id }}">{{ o.title }}</a></div>{% endfor %}
 </div>
 {% endif %}
 
@@ -225,6 +274,7 @@ function updateToolbarState() {
     const hex = rgbToHex(value);
     if (hex) { color.value = hex; colorIndicator.style.color = hex; }
   } catch (_) {}
+  updateTableTools();
 }
 function rgbToHex(value) {
   const m = String(value).match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
@@ -259,7 +309,24 @@ editor.addEventListener('keydown', e => {
     e.preventDefault(); form.requestSubmit(); return;
   }
   if (e.key === 'Tab') {
+    const cell = currentCell();
     const li = currentLI();
+    if (cell && !li) {
+      // Tab moves through table cells; past the last cell appends a row.
+      e.preventDefault();
+      const table = tableOf(cell);
+      const cells = Array.from(table.querySelectorAll('td,th'));
+      let idx = cells.indexOf(cell) + (e.shiftKey ? -1 : 1);
+      if (idx < 0) { editor.blur(); return; }
+      if (idx >= cells.length) {
+        const lastRow = table.rows[table.rows.length - 1];
+        insertTableRow(lastRow.cells[0], 'below');
+        idx = cells.length;
+      }
+      placeCaretAtEnd(table.querySelectorAll('td,th')[idx]);
+      markDirty(); updateToolbarState();
+      return;
+    }
     if (li) {
       e.preventDefault();
       if (e.shiftKey) outdentCurrentListItem(); else indentCurrentListItem();
@@ -373,6 +440,179 @@ document.getElementById('equation-btn').addEventListener('mousedown', e => {
     });
 });
 
+// ---------- Tables ----------
+function cellAt(node) {
+  if (!node) return null;
+  if (node.nodeType !== Node.ELEMENT_NODE) node = node.parentElement;
+  const cell = node ? node.closest('td,th') : null;
+  return (cell && editor.contains(cell)) ? cell : null;
+}
+function currentCell() {
+  const sel = window.getSelection();
+  return (sel && sel.rangeCount) ? cellAt(sel.anchorNode) : null;
+}
+function tableOf(cell) { return cell ? cell.closest('table') : null; }
+// Every cell touched by the current selection, so fill color can span cells.
+function selectedCells() {
+  const sel = window.getSelection();
+  if (!sel || !sel.rangeCount) return [];
+  const anchorCell = cellAt(sel.anchorNode);
+  if (!anchorCell) return [];
+  const range = sel.getRangeAt(0);
+  return Array.from(tableOf(anchorCell).querySelectorAll('td,th')).filter(c => {
+    try { return range.intersectsNode(c); } catch (_) { return false; }
+  });
+}
+function insertTable(rows, cols) {
+  restoreSelection();
+  let cells = '';
+  for (let r = 0; r < rows; r++) {
+    cells += '<tr>';
+    for (let c = 0; c < cols; c++) cells += '<td></td>';
+    cells += '</tr>';
+  }
+  const host = currentCell();
+  let firstCell = null;
+  if (host) {
+    // No nested tables: drop the new table after the one being edited.
+    const table = document.createElement('table');
+    table.className = 'note-table';
+    table.innerHTML = '<tbody>' + cells + '</tbody>';
+    const cur = tableOf(host);
+    cur.after(table);
+    const p = document.createElement('p');
+    p.appendChild(document.createElement('br'));
+    table.after(p);
+    firstCell = table.querySelector('td');
+  } else {
+    const id = 'tbl-' + Date.now();
+    document.execCommand('insertHTML', false,
+      '<table id="' + id + '" class="note-table"><tbody>' + cells + '</tbody></table><p><br></p>');
+    const table = document.getElementById(id);
+    if (table) {
+      table.removeAttribute('id');
+      firstCell = table.querySelector('td');
+    }
+  }
+  if (firstCell) placeCaretAtEnd(firstCell);
+  markDirty(); updateToolbarState(); focusEditor();
+}
+function withTableCell(fn) {
+  restoreSelection();
+  const cell = currentCell();
+  if (!cell) { focusEditor(); return; }
+  fn(cell);
+  rememberSelection(); updateToolbarState(); markDirty(); focusEditor();
+}
+function insertTableRow(cell, where) {
+  const tr = cell.closest('tr');
+  const ntr = document.createElement('tr');
+  for (let i = 0; i < tr.cells.length; i++) ntr.appendChild(document.createElement('td'));
+  tr.parentNode.insertBefore(ntr, where === 'above' ? tr : tr.nextSibling);
+}
+function deleteTableRow(cell) {
+  const table = tableOf(cell);
+  cell.closest('tr').remove();
+  if (!table.querySelector('tr')) table.remove();
+}
+function insertTableCol(cell, where) {
+  const table = tableOf(cell);
+  const idx = cell.cellIndex + (where === 'right' ? 1 : 0);
+  Array.from(table.rows).forEach(tr => tr.insertBefore(document.createElement('td'), tr.cells[idx] || null));
+}
+function deleteTableCol(cell) {
+  const table = tableOf(cell);
+  const idx = cell.cellIndex;
+  Array.from(table.rows).forEach(tr => { if (tr.cells[idx]) tr.cells[idx].remove(); });
+  if (!table.querySelector('td,th')) table.remove();
+}
+// Grid picker (Google-Docs-style size selection).
+const tablePicker = document.getElementById('table-picker');
+const tableGrid = document.getElementById('table-grid');
+const tableSizeLabel = document.getElementById('table-size-label');
+const GRID_N = 8;
+for (let i = 0; i < GRID_N * GRID_N; i++) tableGrid.appendChild(document.createElement('span'));
+function resetGrid() {
+  Array.from(tableGrid.children).forEach(el => el.classList.remove('on'));
+  tableGrid.children[0].classList.add('on');
+  tableSizeLabel.textContent = '1 × 1';
+}
+function gridSizeAt(target) {
+  const t = target.closest ? target.closest('span') : null;
+  if (!t || !tableGrid.contains(t)) return null;
+  const idx = Array.prototype.indexOf.call(tableGrid.children, t);
+  return { rows: Math.floor(idx / GRID_N) + 1, cols: (idx % GRID_N) + 1 };
+}
+tableGrid.addEventListener('mouseover', e => {
+  const size = gridSizeAt(e.target);
+  if (!size) return;
+  Array.from(tableGrid.children).forEach((el, j) => {
+    el.classList.toggle('on', Math.floor(j / GRID_N) < size.rows && (j % GRID_N) < size.cols);
+  });
+  tableSizeLabel.textContent = size.rows + ' × ' + size.cols;
+});
+tableGrid.addEventListener('mouseleave', resetGrid);
+// mousedown (not click): preventDefault keeps the editor selection alive.
+tableGrid.addEventListener('mousedown', e => {
+  e.preventDefault();
+  const size = gridSizeAt(e.target);
+  tablePicker.classList.remove('open');
+  if (size) insertTable(size.rows, size.cols);
+  resetGrid();
+});
+document.getElementById('table-insert').addEventListener('mousedown', e => {
+  e.preventDefault(); rememberSelection(); resetGrid(); tablePicker.classList.toggle('open');
+});
+// Cell fill color.
+const fillPalette = document.getElementById('fill-palette');
+const fillIndicator = document.getElementById('fill-indicator');
+function setFillColor(color) {
+  restoreSelection();
+  selectedCells().forEach(c => {
+    if (color) c.style.backgroundColor = color;
+    else c.style.removeProperty('background-color');
+  });
+  fillIndicator.style.background = color || 'transparent';
+  fillPalette.classList.remove('open');
+  rememberSelection(); updateToolbarState(); markDirty(); focusEditor();
+}
+document.getElementById('fill-main').addEventListener('mousedown', e => {
+  e.preventDefault(); rememberSelection(); fillPalette.classList.toggle('open');
+});
+document.querySelectorAll('.fill-swatch').forEach(btn => btn.addEventListener('mousedown', e => {
+  e.preventDefault(); setFillColor(btn.dataset.fill);
+}));
+document.getElementById('fill-color').addEventListener('mousedown', () => rememberSelection());
+document.getElementById('fill-color').addEventListener('input', e => setFillColor(e.target.value));
+// Row / column / table operations.
+const tblBtn = (id, fn) => document.getElementById(id).addEventListener('mousedown', e => {
+  e.preventDefault(); withTableCell(fn);
+});
+tblBtn('tbl-row-above', c => insertTableRow(c, 'above'));
+tblBtn('tbl-row-below', c => insertTableRow(c, 'below'));
+tblBtn('tbl-row-delete', deleteTableRow);
+tblBtn('tbl-col-left', c => insertTableCol(c, 'left'));
+tblBtn('tbl-col-right', c => insertTableCol(c, 'right'));
+tblBtn('tbl-col-delete', deleteTableCol);
+tblBtn('tbl-delete', c => tableOf(c).remove());
+// Close table popups when clicking elsewhere.
+document.addEventListener('mousedown', e => {
+  if (!e.target.closest('.table-control')) {
+    tablePicker.classList.remove('open');
+    fillPalette.classList.remove('open');
+  }
+});
+// Table tools are only enabled when the caret is inside a table cell.
+function updateTableTools() {
+  const cell = currentCell();
+  const inTable = !!cell;
+  document.querySelectorAll('.table-tool').forEach(b => { b.disabled = !inTable; });
+  if (cell) fillIndicator.style.background = cell.style.backgroundColor || 'transparent';
+}
+document.addEventListener('selectionchange', () => {
+  if (selectionInsideEditor()) updateTableTools();
+});
+
 // Keep only the editor document. Do not serialize the toolbar or browser UI.
 // Convert LaTeX that the user types directly into the editor into the same
 // structured math spans used by the equation button. This means typing
@@ -436,6 +676,14 @@ function cleanEditorHTML() {
   clone.querySelectorAll('input[type="checkbox"]').forEach(cb => {
     if (cb.checked) cb.setAttribute('checked', 'checked');
     else cb.removeAttribute('checked');
+  });
+  // Wiki-link pills are display-only: turn them back into [[..]] source text
+  // so the stored note keeps the link syntax the indexer parses.
+  clone.querySelectorAll('a.wiki-link').forEach(a => {
+    const target = a.getAttribute('data-wiki-target') || a.textContent.trim();
+    const alias = a.getAttribute('data-wiki-alias') || '';
+    const src = (alias && alias !== target) ? `[[${target}|${alias}]]` : `[[${target}]]`;
+    a.replaceWith(document.createTextNode(src));
   });
   return clone.innerHTML.trim();
 }

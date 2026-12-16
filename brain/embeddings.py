@@ -27,12 +27,23 @@ def _get_local_model():
     return _model
 
 def embed(text: str) -> list[float]:
+    return embed_batch([text])[0]
+
+
+def embed_batch(texts: list[str]) -> list[list[float]]:
+    """Embed many texts in one model call. Batching is dramatically faster
+    than one-by-one encoding when (re)indexing large vaults."""
+    if not texts:
+        return []
     model = _get_local_model()
-    vector = model.encode(text, normalize_embeddings=True, convert_to_numpy=True)
-    actual = int(vector.shape[-1])
+    vectors = model.encode(texts, normalize_embeddings=True, convert_to_numpy=True,
+                           batch_size=32, show_progress_bar=False)
+    # encode() normally returns a numpy array, but tolerate list-of-lists
+    # backends too (dimension check must happen before tolist()).
+    actual = int(vectors.shape[-1]) if hasattr(vectors, "shape") else len(vectors[0])
     if actual != EMBEDDING_DIM:
         raise RuntimeError(
             f"Embedding model '{get_model_name()}' returned {actual} dimensions; "
             f"Second Brain requires {EMBEDDING_DIM}. Use all-MiniLM-L6-v2."
         )
-    return vector.tolist()
+    return vectors.tolist() if hasattr(vectors, "tolist") else [list(map(float, v)) for v in vectors]

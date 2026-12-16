@@ -8,9 +8,8 @@ from flask import Flask, jsonify, flash, redirect, render_template, request, url
 import bleach
 from bleach.css_sanitizer import CSSSanitizer
 
-from brain import db, storage
-from brain.embeddings import embed
-from brain.graph import build_edges
+from brain import db, indexer, storage
+from brain.graph import build_edges, build_neighborhood
 from brain.renderer import render_content, editor_html, _math_img
 
 app = Flask(__name__)
@@ -22,6 +21,8 @@ _INDEXER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="second-brain-in
 _INDEX_LOCK = threading.Lock()
 _INDEX_STATUS: dict[str, str] = {}
 
+NOTES_PER_PAGE = 30
+
 
 _CSS_SANITIZER = CSSSanitizer(allowed_css_properties={
     "color", "background-color", "font-weight", "font-style", "text-decoration",
@@ -32,6 +33,7 @@ _ALLOWED_TAGS = [
     "p", "br", "div", "span", "strong", "b", "em", "i", "u", "s",
     "sub", "sup", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol",
     "li", "blockquote", "pre", "code", "a", "hr", "img", "input",
+    "table", "thead", "tbody", "tfoot", "tr", "th", "td",
 ]
 _ALLOWED_ATTRS = {
     "span": ["style", "class", "data-math", "data-math-delim"],
@@ -41,6 +43,9 @@ _ALLOWED_ATTRS = {
     "input": ["type", "checked", "disabled", "class"],
     "a": ["href", "title", "target", "rel"],
     "img": ["src", "alt", "class"],
+    "table": ["class"],
+    "th": ["colspan", "rowspan", "class"],
+    "td": ["colspan", "rowspan", "class"],
     "*": ["style"],
 }
 _ALLOWED_PROTOCOLS = ["http", "https", "mailto", "data"]
@@ -57,20 +62,13 @@ def _sanitize_editor_html(html: str) -> str:
     )
 
 
-def _index_note(path: Path, post) -> None:
-    """Embed a note and update the vector index in the background."""
+def _index_worker(path: Path) -> None:
+    """Index one note file in the background (incremental; skips unchanged)."""
     key = str(path)
     with _INDEX_LOCK:
         _INDEX_STATUS[key] = "indexing"
     try:
-        title = post.get("title", "")
-        raw = post.content
-        if post.get("content_format", "markdown") == "html":
-            raw = re.sub(r"<[^>]+>", " ", raw)
-            raw = re.sub(r"\s+", " ", raw).strip()
-        text = f"{title}\n\n{raw}"
-        vector = embed(text)
-        db.upsert_note(key, title, vector)
+        indexer.index_note_file(Path(path))
         with _INDEX_LOCK:
             _INDEX_STATUS[key] = "ready"
     except Exception as e:
@@ -80,12 +78,19 @@ def _index_note(path: Path, post) -> None:
 
 
 def _queue_index(path: Path) -> None:
-    post = storage.read_note(path)
-    _INDEXER.submit(_index_note, path, post)
+    _INDEXER.submit(_index_worker, path)
 
 
 def _note_id(path: Path) -> str:
     return str(path.relative_to(storage.NOTES_DIR).with_suffix("")).replace("\\", "/")
+
+
+def _wiki_resolver(target: str) -> str | None:
+    """[[Target]] → note URL, or None when no note has that title."""
+    hit = indexer.resolve_target(target)
+    if hit:
+        return url_for("view_note", note_id=_note_id(Path(hit)))
+    return None
 
 
 def _note_view(path: Path) -> dict:
@@ -95,6 +100,7 @@ def _note_view(path: Path) -> dict:
         "title": post.get("title", path.stem),
         "tags": post.get("tags", []),
         "created": post.get("created", ""),
+        "updated": post.get("updated", ""),
         "content": post.content,
         "content_format": post.get("content_format", "markdown"),
         "folder": storage.relative_folder(path),
@@ -118,31 +124,63 @@ def _folder_options() -> list[str]:
 
 def _rendered_note(path: Path) -> dict:
     view = _note_view(path)
-    view["html"] = render_content(view["content"], view["content_format"])
-    view["editor_html"] = editor_html(view["content"], view["content_format"])
+    view["html"] = render_content(view["content"], view["content_format"], link_resolver=_wiki_resolver)
+    view["editor_html"] = editor_html(view["content"], view["content_format"], link_resolver=_wiki_resolver)
     return view
+
+
+def _meta_to_card(meta: dict) -> dict:
+    return {
+        "id": _note_id(Path(meta["path"])),
+        "title": meta["title"],
+        "tags": meta["tags"],
+        "created": meta["created"],
+        "updated": meta["updated"],
+        "folder": meta["folder"],
+    }
 
 
 @app.route("/")
 def index():
     query = request.args.get("q", "").strip()
     selected_folder = request.args.get("folder", "").strip().strip("/")
-    notes = []
-    for path in reversed(storage.list_notes()):
-        view = _note_view(path)
-        if selected_folder and view["folder"] != selected_folder:
-            continue
-        if query:
-            haystack = (view["title"] + " " + view["content"] + " " + " ".join(view["tags"])).lower()
-            if query.lower() not in haystack:
+    try:
+        page = max(1, int(request.args.get("page", "1") or "1"))
+    except ValueError:
+        page = 1
+
+    # Metadata comes from the SQLite cache — listing never reads note files,
+    # so the homepage stays fast with tens of thousands of notes.
+    if query:
+        hits = db.search_fts(query, limit=500, folder=selected_folder or None)
+        total = len(hits)
+        start = (page - 1) * NOTES_PER_PAGE
+        notes = []
+        for hit in hits[start:start + NOTES_PER_PAGE]:
+            meta = db.get_file_meta(hit["path"])
+            if not meta:
                 continue
-        notes.append(view)
+            card = _meta_to_card(meta)
+            card["snippet"] = hit["snippet"]
+            notes.append(card)
+    else:
+        total = db.count_files(selected_folder or None)
+        notes = [
+            _meta_to_card(m)
+            for m in db.list_files(
+                folder=selected_folder or None,
+                limit=NOTES_PER_PAGE,
+                offset=(page - 1) * NOTES_PER_PAGE,
+            )
+        ]
 
     folders = []
-    for folder_path in storage.list_folders():
-        rel = str(folder_path.relative_to(storage.NOTES_DIR)).replace("\\", "/")
-        count = sum(1 for p in storage.list_notes() if storage.relative_folder(p) == rel)
-        folders.append({"path": rel, "name": folder_path.name, "count": count})
+    for folder_path, count in db.folder_counts():
+        if not folder_path:
+            continue
+        folders.append({"path": folder_path, "name": Path(folder_path).name, "count": count})
+
+    pages = max(1, (total + NOTES_PER_PAGE - 1) // NOTES_PER_PAGE)
 
     return render_template(
         "index.html",
@@ -150,6 +188,9 @@ def index():
         query=query,
         folders=folders,
         selected_folder=selected_folder,
+        page=page,
+        pages=pages,
+        total=total,
     )
 
 
@@ -179,7 +220,10 @@ def new_note():
         path = storage.create_note(title, content, tags, folder=folder or None, content_format="html")
         _queue_index(path)
         return redirect(url_for("view_note", note_id=_note_id(path)))
-    return render_template("edit.html", note=None, related=None, folders=_folder_options(), editor_html="")
+    prefill_title = request.args.get("title", "").strip()
+    return render_template("edit.html", note=None, related=None, backlinks=None,
+                           folders=_folder_options(), editor_html="",
+                           prefill_title=prefill_title)
 
 
 @app.route("/note/<path:note_id>", methods=["GET", "POST"])
@@ -217,25 +261,67 @@ def view_note(note_id):
     note = _rendered_note(path)
     related_raw = db.find_related(str(path), top_k=5)
     related = [{"id": _note_id(Path(p)), "title": t, "similarity": s} for p, t, s in related_raw if Path(p).exists()]
+    backlinks = [
+        {"id": _note_id(Path(p)), "title": t}
+        for p, t in db.get_backlinks(str(path)) if Path(p).exists()
+    ]
+    outgoing = [
+        {"id": _note_id(Path(p)), "title": t}
+        for p, t in db.get_outgoing_links(str(path)) if Path(p).exists()
+    ]
     with _INDEX_LOCK:
         index_status = _INDEX_STATUS.get(str(path), "ready" if str(path) in db.all_indexed_paths() else "pending")
     return render_template(
         "edit.html",
         note=note,
         related=related,
+        backlinks=backlinks,
+        outgoing=outgoing,
         folders=_folder_options(),
         editor_html=note["editor_html"],
         index_status=index_status,
     )
 
 
-@app.route("/note/<path:note_id>/delete")
+@app.post("/note/<path:note_id>/delete")
 def delete_note(note_id):
+    """Soft-delete: move the note to the trash (restorable)."""
     path = _path_for_id(note_id)
     if path:
+        storage.trash_note(path)
         db.delete_note(str(path))
-        path.unlink()
-    return redirect("/")
+        flash("Note moved to trash.")
+    return redirect(url_for("trash_view"))
+
+
+@app.route("/trash")
+def trash_view():
+    return render_template("trash.html", items=storage.list_trash())
+
+
+@app.post("/trash/restore/<trash_id>")
+def trash_restore(trash_id):
+    dest = storage.restore_note(trash_id)
+    if dest:
+        _queue_index(dest)
+        flash("Note restored.")
+    else:
+        flash("Could not restore that note.")
+    return redirect(url_for("trash_view"))
+
+
+@app.post("/trash/delete/<trash_id>")
+def trash_delete(trash_id):
+    storage.delete_trash_item(trash_id)
+    flash("Note permanently deleted.")
+    return redirect(url_for("trash_view"))
+
+
+@app.post("/trash/empty")
+def trash_empty():
+    n = storage.empty_trash()
+    flash(f"Trash emptied ({n} note{'s' if n != 1 else ''}).")
+    return redirect(url_for("trash_view"))
 
 
 @app.route("/api/render-math", methods=["POST"])
@@ -252,6 +338,16 @@ def render_math_api():
     return jsonify({"html": _math_img(tex, block)})
 
 
+@app.route("/api/search")
+def search_api():
+    """Lightweight title/body search for the graph focus box etc."""
+    q = request.args.get("q", "").strip()
+    if not q:
+        return jsonify([])
+    results = db.search_fts(q, limit=10)
+    return jsonify([{"id": _note_id(Path(r["path"])), "title": r["title"]} for r in results])
+
+
 @app.route("/graph")
 def graph_page():
     return render_template("graph.html")
@@ -259,26 +355,58 @@ def graph_page():
 
 @app.route("/api/graph")
 def graph_api():
-    vectors = db.get_all_vectors()
-    indexed = {path for path, _, _ in vectors}
-    nodes, edges = build_edges(min_similarity=0.55, top_k=5)
+    focus_id = request.args.get("focus", "").strip()
+    try:
+        depth = min(3, max(1, int(request.args.get("depth", "2") or "2")))
+    except ValueError:
+        depth = 2
+
+    total = db.count_files()
+    focus_path = None
+    if focus_id:
+        p = _path_for_id(focus_id)
+        if p:
+            focus_path = str(p)
+
+    mode = "full"
+    focus_title = None
+    if focus_path:
+        mode = "neighborhood"
+        nodes, edges = build_neighborhood(focus_path, depth=depth)
+        focus_title = db.get_file_meta(focus_path)["title"] if db.get_file_meta(focus_path) else None
+    elif total <= 2000:
+        nodes, edges = build_edges(min_similarity=0.55, top_k=5)
+    else:
+        # Constellation mode: a full 50k-node graph is neither computable nor
+        # viewable, so show the neighbourhood of the most recently updated note.
+        mode = "neighborhood"
+        recent = db.get_recent_updated(days=3650, limit=1)
+        if recent:
+            focus_path = recent[0]
+            nodes, edges = build_neighborhood(focus_path, depth=depth)
+            meta = db.get_file_meta(focus_path)
+            focus_title = meta["title"] if meta else None
+        else:
+            nodes, edges = [], []
 
     for n in nodes:
         n["folder"] = storage.relative_folder(Path(n["path"]))
 
     # Include notes that have just been saved but whose background embedding has
     # not finished yet, so the graph immediately acknowledges their existence.
-    known = {n["path"] for n in nodes}
-    for path in storage.list_notes():
-        if str(path) not in known:
-            nodes.append({
-                "id": len(nodes),
-                "title": storage.read_note(path).get("title", path.stem),
-                "path": str(path),
-                "folder": storage.relative_folder(path),
-                "pending": True,
-            })
+    if mode == "full":
+        known = {n["path"] for n in nodes}
+        for meta in db.list_files(limit=100000):
+            if meta["path"] not in known and str(meta["path"]) not in db.all_indexed_paths():
+                nodes.append({
+                    "id": len(nodes),
+                    "title": meta["title"],
+                    "path": meta["path"],
+                    "folder": meta["folder"],
+                    "pending": True,
+                })
 
+    indexed = db.all_indexed_paths()
     return jsonify({
         "nodes": [
             {"id": n["id"], "title": n["title"], "path": _note_id(Path(n["path"])),
@@ -287,20 +415,22 @@ def graph_api():
         ],
         "edges": edges,
         "indexed": len(indexed),
-        "total": len(storage.list_notes()),
+        "total": total,
+        "mode": mode,
+        "focus": _note_id(Path(focus_path)) if focus_path else None,
+        "focus_title": focus_title,
     })
 
 
-def _reindex_all_if_needed() -> None:
-    indexed = db.all_indexed_paths()
-    for path in storage.list_notes():
-        if str(path) not in indexed:
-            _queue_index(path)
+def _sync_all_if_needed() -> None:
+    # Incremental: only new/changed notes are embedded. Runs in the single
+    # background worker so the server is responsive immediately.
+    _INDEXER.submit(indexer.sync_all)
 
 
 def run(host="127.0.0.1", port=5050, open_browser=True):
     db.init_db()
-    _reindex_all_if_needed()
+    _sync_all_if_needed()
     if open_browser:
         import threading as _threading
         import webbrowser

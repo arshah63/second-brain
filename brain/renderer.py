@@ -3,12 +3,62 @@ import base64
 from html import unescape
 import re
 from io import BytesIO
+from urllib.parse import quote_plus
 
 import markdown
 from matplotlib.mathtext import math_to_image
 
 _MATH_RE = re.compile(r"(?<!\\)(\$\$\s*(.+?)\s*\$\$|(?<!\$)\$\s*([^$\n]+?)\s*\$)", re.DOTALL)
 _RICH_MATH_RE = re.compile(r'<span[^>]*data-math-delim="(\$\$|\$)"[^>]*data-math="([^"]*)"[^>]*>.*?</span>', re.I | re.S)
+
+# [[Target]], [[Target|alias]], [[Target#section]], [[Target#section|alias]]
+WIKI_RE = re.compile(r"\[\[([^\]|#]+?)(?:#[^\]|]*)?(?:\|([^\]]+?))?\]\]")
+_CODE_BLOCK_RE = re.compile(r"(<(?:code|pre)[^>]*>.*?</(?:code|pre)>)", re.I | re.S)
+
+
+def _esc(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def _wiki_anchor(match, link_resolver, new_note_url="/new") -> str:
+    """Render one [[Target|alias]] match as a link pill.
+
+    The pill carries data-wiki-target/data-wiki-alias so the editor can turn
+    it back into [[..]] source text on save — stored notes always keep the
+    [[..]] form, which is what the indexer parses.
+    """
+    target = (match.group(1) or "").strip()
+    alias = (match.group(2) or "").strip() or target
+    url = link_resolver(target) if link_resolver else None
+    if url:
+        cls, href = "wiki-link", url.replace('"', "&quot;")
+    else:
+        cls = "wiki-link wiki-missing"
+        href = f"{new_note_url}?title={quote_plus(target)}"
+    return (
+        f'<a class="{cls}" href="{href}" contenteditable="false" '
+        f'data-wiki-target="{_esc(target)}" data-wiki-alias="{_esc(alias)}">{_esc(alias)}</a>'
+    )
+
+
+def render_wiki_links(html: str, link_resolver=None, new_note_url="/new") -> str:
+    """Turn [[wiki-links]] in text segments into link pills.
+
+    HTML tags, attributes, and <code>/<pre> blocks are left untouched so
+    pasted code samples never get mangled.
+    """
+    def _segment(text: str) -> str:
+        parts = re.split(r"(<[^>]+>)", text)
+        for i, part in enumerate(parts):
+            if part and not part.startswith("<"):
+                parts[i] = WIKI_RE.sub(
+                    lambda m: _wiki_anchor(m, link_resolver, new_note_url), part)
+        return "".join(parts)
+
+    chunks = _CODE_BLOCK_RE.split(html)
+    for i in range(0, len(chunks), 2):
+        chunks[i] = _segment(chunks[i])
+    return "".join(chunks)
 
 
 def _clean_tex(tex: str) -> str:
@@ -128,13 +178,16 @@ def render_editor_math(html: str) -> str:
     return _RICH_MATH_RE.sub(repl, html)
 
 
-def editor_html(text: str, content_format: str = "markdown") -> str:
+def editor_html(text: str, content_format: str = "markdown", link_resolver=None) -> str:
     if content_format == "html":
-        return render_editor_math(text)
-    return markdown.markdown(text, extensions=["extra", "sane_lists"], output_format="html5")
+        return render_wiki_links(render_editor_math(text), link_resolver)
+    return render_wiki_links(
+        markdown.markdown(text, extensions=["extra", "sane_lists"], output_format="html5"),
+        link_resolver,
+    )
 
 
-def render_content(text: str, content_format: str = "markdown") -> str:
+def render_content(text: str, content_format: str = "markdown", link_resolver=None) -> str:
     if content_format == "html":
-        return _render_rich_math(text)
-    return render_markdown(text)
+        return render_wiki_links(_render_rich_math(text), link_resolver)
+    return render_wiki_links(render_markdown(text), link_resolver)

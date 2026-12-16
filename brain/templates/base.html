@@ -40,8 +40,8 @@
   .meta { font-size:.78rem; color:var(--muted); }
   .empty-state { text-align:center; color:var(--muted); padding:3rem 1rem; background:white; border:1px dashed var(--border); border-radius:10px; }
   .flash { background:#fff8e1; border:1px solid #f0d98c; color:#7a5c00; padding:.65rem .9rem; border-radius:8px; font-size:.85rem; margin-bottom:1rem; }
-  .editor-shell { background:white; border:1px solid var(--border); border-radius:10px; overflow:hidden; }
-  .editor-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:.2rem; padding:.45rem; border-bottom:1px solid var(--border); background:#fafbfc; }
+  .editor-shell { background:white; border:1px solid var(--border); border-radius:10px; overflow:visible; }
+  .editor-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:.2rem; padding:.45rem; border-bottom:1px solid var(--border); background:#fafbfc; border-radius:10px 10px 0 0; position:sticky; top:76px; z-index:15; }
   .tool-btn { min-width:32px; height:32px; border:0; background:transparent; border-radius:5px; cursor:pointer; color:#3d4652; font-weight:600; }
   .tool-btn:hover { background:#e9edf4; }
   .tool-btn.active { background:#dbe5ff; color:var(--accent); box-shadow:inset 0 0 0 1px #b9c8ff; }
@@ -81,6 +81,27 @@
   .note-view { background:white; border:1px solid var(--border); border-radius:10px; padding:1.5rem; line-height:1.7; }
   .note-view img.math-display { display:block; max-width:100%; margin:1rem auto; }
   .note-view img.math-inline { height:1.4em; width:auto; vertical-align:-.25em; }
+  /* Tables inserted from the editor toolbar */
+  #editor table.note-table, .note-view table.note-table { border-collapse:collapse; width:100%; margin:.9rem 0; }
+  #editor .note-table th, #editor .note-table td,
+  .note-view .note-table th, .note-view .note-table td { border:1px solid var(--border); padding:.45rem .65rem; min-width:2.5rem; vertical-align:top; text-align:left; empty-cells:show; }
+  #editor .note-table th, .note-view .note-table th { background:#f2f4f8; font-weight:700; }
+  #editor .note-table td:focus, #editor .note-table th:focus { outline:2px solid var(--accent); outline-offset:-2px; }
+  #editor .note-table img { max-width:100%; }
+  /* Table grid picker popup */
+  .table-control { position:relative; }
+  .table-picker { display:none; position:absolute; top:36px; left:0; z-index:50; padding:.5rem; background:white; border:1px solid var(--border); border-radius:8px; box-shadow:0 8px 24px rgba(30,40,60,.15); }
+  .table-picker.open { display:block; }
+  .table-grid { display:grid; grid-template-columns:repeat(8, 18px); gap:2px; }
+  .table-grid span { width:18px; height:18px; border:1px solid #ccd2dc; border-radius:3px; background:#fff; display:block; }
+  .table-grid span.on { background:#b9c8ff; border-color:var(--accent); }
+  .table-size-label { font-size:.75rem; color:var(--muted); margin-top:.35rem; text-align:center; white-space:nowrap; }
+  .tool-btn:disabled { opacity:.32; cursor:default; }
+  .tool-btn:disabled:hover { background:transparent; }
+  .fill-swatch { width:24px; height:24px; padding:0; border:2px solid white; border-radius:50%; background:var(--swatch); box-shadow:0 0 0 1px #ccd2dc; cursor:pointer; }
+  .fill-swatch:hover { transform:scale(1.1); }
+  .fill-none { background:#fff; color:#d64545; font-size:.8rem; font-weight:700; display:flex; align-items:center; justify-content:center; }
+  #fill-indicator { display:inline-block; width:15px; height:15px; border:1px solid #9aa2af; border-radius:3px; background:transparent; vertical-align:-2px; }
   .graph-card { background:white; border:1px solid var(--border); border-radius:10px; overflow:hidden; }
   #graph-wrap { width:100%; }
   #graph { width:100%; display:block; background:#fbfcfe; }
@@ -88,6 +109,21 @@
   .graph-hint { font-size:.78rem; color:#9aa3b2; }
   .graph-node circle { transition: r .15s ease; }
   .graph-node:hover circle { r: 13; }
+  .wiki-link { background:#eef3ff; border:1px solid #c9d8ff; border-radius:6px; padding:0 .35rem; color:#2b4acb; text-decoration:none; white-space:nowrap; }
+  .wiki-link:hover { background:#dfe9ff; }
+  .wiki-link.wiki-missing { background:#fff7e8; border-color:#f0d9a8; color:#a06a00; border-style:dashed; }
+  .pagination { display:flex; gap:.6rem; align-items:center; justify-content:center; margin:1.4rem 0 .5rem; font-size:.9rem; color:var(--muted); }
+  .pagination a { color:var(--accent); text-decoration:none; padding:.3rem .7rem; border:1px solid var(--border); border-radius:8px; background:white; }
+  .search-snippet { font-size:.85rem; color:var(--muted); margin-top:.25rem; }
+  .search-snippet mark { background:#fff1b8; border-radius:3px; padding:0 .15rem; }
+  .trash-row { display:flex; gap:.8rem; align-items:center; background:white; border:1px solid var(--border); border-radius:10px; padding:.7rem 1rem; margin-bottom:.5rem; }
+  .trash-row .t-title { font-weight:600; }
+  .trash-row .t-meta { color:var(--muted); font-size:.82rem; }
+  .trash-row .spacer { flex:1; }
+  .inline-form { display:inline; }
+  .graph-focus { display:flex; gap:.4rem; align-items:center; margin-left:auto; }
+  .graph-focus input { padding:.3rem .6rem; border:1px solid var(--border); border-radius:8px; font-size:.82rem; }
+  .graph-mode { font-size:.78rem; color:#9aa3b2; }
   @media (max-width:760px) { header { padding:.65rem .8rem; } .nav a { padding:.45rem .5rem; } main { padding:1rem; } .layout { grid-template-columns:1fr; } .sidebar { position:static; } }
 </style>
 {% block head %}{% endblock %}
@@ -99,7 +135,7 @@
     <nav class="nav"><a class="home-btn" href="/" title="Back to notes"><i class="fa fa-home"></i> Home</a></nav>
   </div>
   <div class="header-right">
-    <nav class="nav"><a href="/graph" class="{% if request.path == '/graph' %}active{% endif %}"><i class="fa fa-share-alt"></i> Graph</a></nav>
+    <nav class="nav"><a href="/graph" class="{% if request.path == '/graph' %}active{% endif %}"><i class="fa fa-share-alt"></i> Graph</a><a href="/trash" class="{% if request.path == '/trash' %}active{% endif %}"><i class="fa fa-trash"></i> Trash</a></nav>
     <a class="btn" href="/new">+ New note</a>
   </div>
 </header>

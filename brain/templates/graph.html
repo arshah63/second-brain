@@ -4,7 +4,14 @@
 <div class="graph-card">
   <div class="graph-meta">
     <strong>Knowledge graph</strong> · <span id="graph-status">Loading…</span>
+    <span class="graph-mode" id="graph-mode"></span>
     <span class="graph-hint">Scroll to zoom · drag empty space to pan · drag a note to move it (it stays put) · click a note to open it</span>
+    <span class="graph-focus">
+      <input type="text" id="focus-input" placeholder="Focus on a note…" list="focus-suggestions" autocomplete="off">
+      <datalist id="focus-suggestions"></datalist>
+      <button type="button" class="btn btn-secondary" id="focus-btn" style="padding:.3rem .7rem;font-size:.82rem;">Focus</button>
+      <a href="/graph" id="full-graph-link" style="font-size:.82rem;display:none;">Full graph</a>
+    </span>
   </div>
   <div id="graph-wrap">
     <svg id="graph"></svg>
@@ -67,7 +74,9 @@ function fitToView(nodes, w, h) {
 async function loadGraph() {
   let data;
   try {
-    const res = await fetch('/api/graph?ts=' + Date.now(), { cache: 'no-store' });
+    const params = new URLSearchParams(window.location.search);
+    const focus = params.get('focus') || '';
+    const res = await fetch('/api/graph?ts=' + Date.now() + (focus ? '&focus=' + encodeURIComponent(focus) : ''), { cache: 'no-store' });
     data = await res.json();
   } catch (e) {
     status.textContent = 'Could not load graph';
@@ -76,6 +85,15 @@ async function loadGraph() {
 
   const { w, h } = sizeSvg();
   status.textContent = `${data.total} notes · ${data.indexed} indexed · ${data.edges.length} connections`;
+  const modeEl = document.getElementById('graph-mode');
+  const fullLink = document.getElementById('full-graph-link');
+  if (data.mode === 'neighborhood' && data.focus_title) {
+    modeEl.textContent = `· showing neighborhood of “${data.focus_title}”`;
+    fullLink.style.display = '';
+  } else {
+    modeEl.textContent = '';
+    fullLink.style.display = 'none';
+  }
 
   if (data.nodes.length < 2) {
     linkLayer.selectAll('*').remove();
@@ -177,5 +195,36 @@ async function loadGraph() {
 window.addEventListener('resize', () => { if (simulation) sizeSvg(); });
 loadGraph();
 setInterval(loadGraph, 6000);
+
+// Focus box: type to find a note, pick it to center the graph on its neighbourhood.
+const focusInput = document.getElementById('focus-input');
+const focusData = document.getElementById('focus-suggestions');
+let focusTimer = null;
+focusInput.addEventListener('input', () => {
+  clearTimeout(focusTimer);
+  focusTimer = setTimeout(async () => {
+    const q = focusInput.value.trim();
+    if (q.length < 2) return;
+    try {
+      const res = await fetch('/api/search?q=' + encodeURIComponent(q));
+      const items = await res.json();
+      focusData.innerHTML = '';
+      items.forEach(it => {
+        const opt = document.createElement('option');
+        opt.value = it.title;
+        opt.dataset.id = it.id;
+        focusData.appendChild(opt);
+      });
+    } catch (e) { /* ignore */ }
+  }, 250);
+});
+function applyFocus() {
+  const typed = focusInput.value.trim();
+  const opt = Array.from(focusData.options).find(o => o.value === typed);
+  const id = opt ? opt.dataset.id : null;
+  if (id) window.location.href = '/graph?focus=' + encodeURIComponent(id);
+}
+document.getElementById('focus-btn').addEventListener('click', applyFocus);
+focusInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyFocus(); } });
 </script>
 {% endblock %}

@@ -1,19 +1,22 @@
 # Second Brain
 
-A local-first personal knowledge base that connects your notes for you. Write a note and it shows you related notes you wrote weeks or months ago, matched by meaning rather than shared keywords or manual links.
+A local-first personal knowledge base that connects your notes for you. Write a note and it shows you related notes you wrote weeks or months ago, matched by meaning rather than shared keywords, alongside the links you make yourself with `[[wiki-links]]`.
 
-Built for engineering and science notes: rich text, nested lists, checklists, subscripts, superscripts and LaTeX equations, all running on your own machine with no account, API key or cloud service.
+Built for engineering and science notes: rich text, tables, nested lists, checklists, subscripts, superscripts and LaTeX equations, all running on your own machine with no account, API key or cloud service.
 
 ## Features
 
 - **Automatic semantic connections.** Every note is embedded locally with `all-MiniLM-L6-v2`. Opening or saving a note lists the most related notes, ranked by similarity.
-- **Folders that count.** Notes filed in the same folder get a similarity bonus, so your own organization and the model's judgment work together.
-- **Interactive knowledge graph.** Pan, zoom, drag notes into place (they stay where you drop them) and click any node to open it. Nodes are colored by folder, and edges require mutual top-5 similarity to keep the graph readable.
-- **Rich-text editor.** Bold, italic, underline, colors, headings, nested bullet and numbered lists (Tab / Shift+Tab), checklists, rich paste, and Cmd/Ctrl+S to save.
-- **Math.** Insert LaTeX with the ∑ button or type `$...$`, `$$...$$` or `\[...\]`. Equations are rendered locally to SVG.
+- **`[[Wiki-links]]` and backlinks.** Type `[[Note Title]]` or `[[Note Title|alias]]`. Links render as clickable pills, every note shows what links to it, and links to notes that don't exist yet resolve once you create them.
+- **Folders that count.** Notes in the same folder get a similarity bonus, so your own organization and the model's judgment work together.
+- **Interactive knowledge graph.** Pan, zoom, drag notes into place (they stay where you drop them) and click a node to open it. Nodes are colored by folder; a focus mode shows the neighborhood around one note, so large vaults stay readable.
+- **Full-text search** with highlighted snippets, powered by SQLite FTS5.
+- **Rich-text editor.** Bold, italic, underline, colors, headings, nested bullet and numbered lists (Tab / Shift+Tab), checklists, tables with cell colors, rich paste, and Cmd/Ctrl+S to save.
+- **Math.** Insert LaTeX with the ∑ button or type `$...$`, `$$...$$` or `\[...\]`. Equations render instantly and are stored as editable LaTeX.
+- **Trash with restore.** Deleting moves a note to the trash; restore it or delete it forever from the Trash page.
 - **Resurfacing.** `brain resurface` brings back older notes related to what you've written recently.
-- **Fast saves.** Notes are written to disk immediately; embedding happens in a background worker.
-- **No lock-in.** Notes are plain files with YAML frontmatter. The vector index is derived data and can be rebuilt anytime.
+- **Fast at any size.** Saves return immediately while embedding runs in the background, only changed notes are re-embedded, and the note list is paginated from a metadata cache.
+- **No lock-in.** Notes are plain files with YAML frontmatter. The database is derived data and can be rebuilt anytime.
 
 ## Requirements
 
@@ -38,29 +41,30 @@ pip install -e .
 brain serve
 ```
 
-Opens `http://127.0.0.1:5050` in your browser. From there you can create, edit, search and organize notes, and open the graph.
-
-Options: `--port 8080` to change the port, `--no-browser` to skip opening a tab.
+Opens `http://127.0.0.1:5050` in your browser. Options: `--port 8080` to change the port, `--no-browser` to skip opening a tab.
 
 ### Command line
 
 ```bash
-brain add -t "Stiffness" --tags "mechanics" -c "Resistance to deformation under load."
-brain list
-brain show stiffness
-brain edit stiffness -c "Added a line."            # appends; use --replace to overwrite
-brain related stiffness --top 10
-brain delete stiffness
-brain resurface --days 7
-brain reindex                                      # rebuild the search index from your notes
-brain graph                                        # export a static graph.html
+brain add -t "Title" -c "Body with [[Other Note]]" --tags "a, b" [-f folder]
+brain list [--page 2] [--limit 25] [--folder work]
+brain show <query>             # find by title (exact, then partial match)
+brain edit <query> [--title T] [--tags "a,b"] [-c "text"] [--append/--replace]
+brain delete <query> [--yes] [--permanent]
+brain trash                    # list trashed notes
+brain restore <query>          # restore from trash
+brain empty-trash [--yes]
+brain search <query>           # full-text search
+brain related <query>          # semantically similar notes
+brain links <query>            # outgoing links and backlinks
+brain reindex [--full]         # index new/changed notes; --full rebuilds everything
+brain resurface [--days 7]     # older notes related to recent ones
+brain graph                    # export a static graph.html
 ```
-
-`show`, `edit`, `delete` and `related` accept part of a title or filename.
 
 ## Where your notes live
 
-Notes are stored in `~/second-brain-data/notes/`, separate from the code, so updating or reinstalling the app never touches them. The search index lives at `~/second-brain-data/brain.db` and can be deleted and rebuilt with `brain reindex`.
+Notes are stored in `~/second-brain-data/notes/`, separate from the code, so updating or reinstalling the app never touches them. Deleted notes go to `~/second-brain-data/.trash/` until you empty it. The database (`brain.db`) holds only derived data; if it's deleted, `brain reindex --full` rebuilds it.
 
 To keep your data somewhere else, such as a synced folder:
 
@@ -70,26 +74,25 @@ export BRAIN_DATA_DIR="/path/to/folder"
 
 ## How it works
 
-```
-notes (files on disk)  ──►  MiniLM embeddings  ──►  SQLite + sqlite-vec
-        │                                                │
-        ▼                                                ▼
- rich-text editor                          related notes · graph · resurfacing
-```
+| Layer | Technology | Why |
+|---|---|---|
+| Notes | Files with YAML frontmatter | Portable, readable without the app |
+| Metadata (title, tags, dates, folder) | SQLite table | List pages never scan the filesystem |
+| Keyword search | SQLite FTS5 | Fast, no extra services |
+| Semantic search | sqlite-vec nearest-neighbor search | Similarity search runs inside SQLite |
+| Embeddings | `all-MiniLM-L6-v2` (384 dimensions, local) | No network or API keys after the first download |
 
-- **Storage:** one file per note with YAML frontmatter (title, created date, tags, format). New notes store sanitized HTML; older Markdown notes are still supported.
-- **Similarity:** cosine similarity between normalized 384-dimension vectors, plus a 0.20 bonus for notes in the same folder.
-- **Graph:** edges need a similarity of at least 0.55 and must be in each note's top 5 in both directions.
-- **Security:** saved HTML is sanitized with Bleach, and folder paths are checked so they can't escape the notes directory. The server listens on localhost only.
+- **Similarity:** cosine similarity between normalized vectors, plus a 0.20 bonus for notes in the same folder.
+- **Graph:** an edge needs a similarity of at least 0.55 and must be in each note's top 5 in both directions, which keeps weak matches out.
+- **Security:** saved HTML is sanitized with Bleach, folder paths are checked so they can't escape the notes directory, destructive actions use POST requests, and the server listens on localhost only.
 
 ## Tech stack
 
-Python, Flask, Click, sentence-transformers, SQLite with sqlite-vec, Bleach, Matplotlib (equation rendering) and D3 (graph). Front-end libraries are bundled in `brain/static/`, so the app works offline.
+Python, Flask, Click, sentence-transformers, SQLite (FTS5 and sqlite-vec), Bleach, Matplotlib (equation rendering) and D3 (graph). Front-end libraries are bundled in `brain/static/`, so the app works offline.
 
 ## Known limitations
 
-- Deleting a note in the web app is immediate and permanent; there is no trash yet.
-- "Recent" for resurfacing is based on file modification time.
-- There are no `[[wiki-links]]` or backlinks yet; connections are semantic plus folder-based.
-- The note list reads every note on each page load, which slows down with very large vaults.
+- Equations are rendered with Matplotlib's math engine, which supports most but not all LaTeX.
+- An equation can't be edited after it's inserted; delete it and insert it again.
+- Folder names are normalized to lowercase.
 - There is no automated test suite yet.

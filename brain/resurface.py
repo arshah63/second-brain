@@ -6,18 +6,24 @@ recently and reminds you of older, related notes you might not think to
 revisit on your own — so connections compound over time instead of only
 surfacing once.
 """
-import time
 from pathlib import Path
 
 from brain import db, storage
 
 
 def get_recent_notes(days: int = 7) -> list[Path]:
-    """Notes touched (created or edited) within the last `days` days,
-    based on file modification time.
+    """Notes updated within the last `days` days, based on the frontmatter
+    `updated` timestamp (not file mtime, which restores/sync tools corrupt).
     """
-    cutoff = time.time() - (days * 86400)
-    return [p for p in storage.list_notes() if p.stat().st_mtime >= cutoff]
+    from brain import indexer
+    indexer.sync_all()  # make sure the metadata cache is warm
+    recent = db.get_recent_updated(days=days)
+    # Fall back to mtime for notes that predate the `updated` field.
+    if not recent:
+        import time
+        cutoff = time.time() - (days * 86400)
+        recent = [str(p) for p in storage.list_notes() if p.stat().st_mtime >= cutoff]
+    return [Path(p) for p in recent if Path(p).is_file()]
 
 
 def resurface(days: int = 7, top_k: int = 3, min_similarity: float = 0.35) -> dict:

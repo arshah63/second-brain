@@ -5,7 +5,7 @@
   <aside class="sidebar">
     <div class="sidebar-title">Folders</div>
     <div class="folder-list">
-      <a href="/" class="{% if not selected_folder %}active{% endif %}"><span>All notes</span><span class="count">{{ notes|length if not query and not selected_folder else '' }}</span></a>
+      <a href="/" class="{% if not selected_folder %}active{% endif %}"><span>All notes</span><span class="count">{{ total if not query and not selected_folder else '' }}</span></a>
       {% for folder in folders %}
       <a href="/?folder={{ folder.path|urlencode }}" class="{% if selected_folder == folder.path %}active{% endif %}">
         <span>📁 {{ folder.name }}</span><span class="count">{{ folder.count }}</span>
@@ -31,9 +31,17 @@
       {% for note in notes %}
       <a class="note-card" href="/note/{{ note.id }}">
         <h3>{{ note.title }}</h3>
-        <div class="meta">{{ note.created }}{% if note.folder %} · 📁 {{ note.folder }}{% endif %}{% for tag in note.tags %}<span class="tag">{{ tag }}</span>{% endfor %}</div>
+        <div class="meta">{{ note.updated or note.created }}{% if note.folder %} · 📁 {{ note.folder }}{% endif %}{% for tag in note.tags %}<span class="tag">{{ tag }}</span>{% endfor %}</div>
+        {% if note.snippet %}<div class="search-snippet">{{ note.snippet|safe }}</div>{% endif %}
       </a>
       {% endfor %}
+      {% if pages > 1 %}
+      <div class="pagination">
+        {% if page > 1 %}<a href="/?{% if query %}q={{ query|urlencode }}&{% endif %}{% if selected_folder %}folder={{ selected_folder|urlencode }}&{% endif %}page={{ page - 1 }}">← Newer</a>{% endif %}
+        <span>Page {{ page }} of {{ pages }} · {{ total }} notes</span>
+        {% if page < pages %}<a href="/?{% if query %}q={{ query|urlencode }}&{% endif %}{% if selected_folder %}folder={{ selected_folder|urlencode }}&{% endif %}page={{ page + 1 }}">Older →</a>{% endif %}
+      </div>
+      {% endif %}
     {% else %}
       <div class="empty-state">
         {% if query %}No notes match “{{ query }}”.{% else %}No notes here yet. <a href="/new">Create one</a>.{% endif %}
